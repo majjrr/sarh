@@ -1,8 +1,8 @@
 # CPack stages the regular install() rules. No build step needs sudo.
 set(CPACK_PACKAGE_NAME "sarh")
 set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
-set(CPACK_PACKAGE_VENDOR "SARH contributors")
-set(CPACK_PACKAGE_CONTACT "SARH contributors <majjrr@users.noreply.github.com>")
+set(CPACK_PACKAGE_VENDOR "Белопольский Степан Сергеевич")
+set(CPACK_PACKAGE_CONTACT "Белопольский Степан Сергеевич <majjrr@users.noreply.github.com>")
 set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/majjrr/sarh")
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Desktop Markdown editor and Doxygen PDF report builder")
 set(CPACK_PACKAGE_DESCRIPTION "Edit report pages and generate documentation from local C++ sources with Doxygen and XeLaTeX. Includes Source fonts and Russian templates.")

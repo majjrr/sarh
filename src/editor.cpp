@@ -5,8 +5,10 @@ namespace
 {
 class MarkdownHighlighter final : public QSyntaxHighlighter
 {
+    const Ink &colors;
+
   public:
-    explicit MarkdownHighlighter(QTextDocument *doc) : QSyntaxHighlighter(doc) {}
+    MarkdownHighlighter(QTextDocument *doc, const Ink &palette) : QSyntaxHighlighter(doc), colors(palette) {}
     void highlightBlock(const QString &s) override
     {
         // Carry the fence across lines. An identically spelled delimiter closes it.
@@ -23,7 +25,7 @@ class MarkdownHighlighter final : public QSyntaxHighlighter
         };
         if (mark && (before <= 0 || mark == before)) {
             setCurrentBlockState(before > 0 ? 0 : mark);
-            setFormat(0, s.size(), format(ink.warning, true));
+            setFormat(0, s.size(), format(colors.warning, true));
             return;
         }
         auto match = [&](const QString &re, QTextCharFormat f) {
@@ -37,27 +39,31 @@ class MarkdownHighlighter final : public QSyntaxHighlighter
             }
         };
         if (before > 0) {
-            setFormat(0, s.size(), format(ink.link));
+            setFormat(0, s.size(), format(colors.link));
             match(
                 R"(\b(int|char|void|double|auto|class|const|static|return|if|else|throw|while|for|struct|true|false|namespace|using|include|bool|public|private|switch|case)\b)",
-                format(ink.accent, true));
-            match(R"("[^"]*"|\b\d+\b)", format(ink.warning));
-            match("//.*", format(ink.muted, false, true));
+                format(colors.accent, true));
+            match(R"("[^"]*"|\b\d+\b)", format(colors.warning));
+            match("//.*", format(colors.muted, false, true));
             return;
         }
-        match(R"(^#{1,6}\s.*$)", format(ink.accent, true));
-        match(R"(^\s*(?:\d+[.)]|[>+*-])\s)", format(ink.warning, true));
-        match(R"(\*\*[^*]+\*\*|__[^_]+__)", format(ink.fg, true));
-        match(R"((?<!\*)\*[^*\n]+\*(?!\*))", format(ink.fg, false, true));
-        match(R"(!?\[[^\]]+\])", format(ink.link));
-        match(R"((?<=\])\([^)]+\)|\{#[^}]+\}|</?[\w]+[^>]*>)", format(ink.muted));
+        match(R"(^#{1,6}\s.*$)", format(colors.accent, true));
+        match(R"(^\s*(?:\d+[.)]|[>+*-])\s)", format(colors.warning, true));
+        match(R"(\*\*[^*]+\*\*|__[^_]+__)", format(colors.fg, true));
+        match(R"((?<!\*)\*[^*\n]+\*(?!\*))", format(colors.fg, false, true));
+        match(R"(!?\[[^\]]+\])", format(colors.link));
+        match(R"((?<=\])\([^)]+\)|\{#[^}]+\}|</?[\w]+[^>]*>)", format(colors.muted));
         match(R"([@\\](ref|brief|page|mainpage|param|see|return|image|code|endcode)\b)",
-              format(ink.accent, true));
-        match("\x60[^\x60]*\x60", format(ink.warning));
+              format(colors.accent, true));
+        match("\x60[^\x60]*\x60", format(colors.warning));
     }
 };
 } // namespace
-Editor::Editor()
+Editor::Editor() : Editor(ink)
+{
+}
+
+Editor::Editor(const Ink &palette) : colors(palette)
 {
     setObjectName("markdown");
     setAccessibleName("Текст страницы Markdown");
@@ -66,12 +72,37 @@ Editor::Editor()
     setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
     gutter = new QWidget(this);
     gutter->installEventFilter(this);
-    highlighter = new MarkdownHighlighter(document());
+    highlighter = new MarkdownHighlighter(document(), colors);
     connect(this, &QPlainTextEdit::blockCountChanged, this, &Editor::margins);
     connect(this, &QPlainTextEdit::updateRequest, this, [this](QRect, int) { gutter->update(); });
     connect(this, &QPlainTextEdit::cursorPositionChanged, this, &Editor::currentLine);
     document()->setDocumentMargin(12);
 }
+QPixmap Editor::themeSample(const Ink &colors, const QString &family, bool numbers)
+{
+    // Use the real gutter and MarkdownHighlighter without touching the
+    // application's active theme, selection or undo history.
+    Editor sample(colors);
+    sample.setAttribute(Qt::WA_DontShowOnScreen);
+    sample.setReadOnly(true);
+    sample.setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    sample.setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    sample.setLineWrapMode(QPlainTextEdit::NoWrap);
+    QPalette palette = sample.palette();
+    palette.setColor(QPalette::Base, QColor(colors.surface));
+    palette.setColor(QPalette::Text, QColor(colors.fg));
+    sample.setPalette(palette);
+    sample.setPlainText("# Глава 2\n**Данные**\n- [Метод](#api)\n- \x60vector<int>\x60");
+    Preferences prefs;
+    prefs.editor = family;
+    prefs.editSize = 15;
+    prefs.numbers = numbers;
+    sample.apply(prefs);
+    const int height = sample.fontMetrics().height() * 4 + 24;
+    sample.resize(height * 2, height);
+    return sample.grab();
+}
+
 void Editor::apply(const Preferences &p)
 {
     QFont f(p.editor, p.editSize);
@@ -89,7 +120,7 @@ void Editor::currentLine()
     QTextEdit::ExtraSelection s;
     s.cursor = textCursor();
     s.cursor.clearSelection();
-    s.format.setBackground(QColor(ink.bg));
+    s.format.setBackground(QColor(colors.bg));
     s.format.setProperty(QTextFormat::FullWidthSelection, true);
     setExtraSelections({s});
     gutter->update();
@@ -110,7 +141,7 @@ bool Editor::eventFilter(QObject *obj, QEvent *event)
     if (obj != gutter || event->type() != QEvent::Paint)
         return QPlainTextEdit::eventFilter(obj, event);
     QPainter p(gutter);
-    p.fillRect(gutter->rect(), QColor(ink.surface));
+    p.fillRect(gutter->rect(), QColor(colors.surface));
     QFont f = font();
     f.setPointSize(qMax(8, f.pointSize() - 1));
     p.setFont(f);
@@ -118,7 +149,7 @@ bool Editor::eventFilter(QObject *obj, QEvent *event)
         auto y = blockBoundingGeometry(b).translated(contentOffset()).top();
         if (y > height())
             break;
-        p.setPen(QColor(b == textCursor().block() ? ink.accent : ink.muted));
+        p.setPen(QColor(b == textCursor().block() ? colors.accent : colors.muted));
         p.drawText(0, qRound(y), gutter->width() - 6, fontMetrics().height(),
                    Qt::AlignVCenter | Qt::AlignRight, QString::number(b.blockNumber() + 1));
     }
@@ -211,7 +242,7 @@ void Preview::render(const Page &page, const PdfOptions &pdf, int zoom, bool res
         bool code = block.hasProperty(QTextFormat::BlockCodeLanguage) ||
                     block.hasProperty(QTextFormat::BlockCodeFence);
         if (code) {
-            block.setBackground(QColor("#EFF3F2"));
+            block.setBackground(QColor(paperInk.bg));
             block.setLineHeight(100, QTextBlockFormat::ProportionalHeight);
             block.setTextIndent(6);
         } else {
@@ -238,7 +269,7 @@ void Preview::render(const Page &page, const PdfOptions &pdf, int zoom, bool res
             if (!f.isAnchor() && !f.isImageFormat())
                 continue;
             if (f.isAnchor()) {
-                f.setForeground(QColor("#086B5B"));
+                f.setForeground(QColor(paperInk.accent));
                 f.setFontUnderline(false);
             }
             if (f.isImageFormat() && f.toImageFormat().width() > widthLimit)

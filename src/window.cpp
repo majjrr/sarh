@@ -1,4 +1,7 @@
 #include "window.h"
+#include "motion.h"
+#include "guide.h"
+#include "review.h"
 #include "dialogs.h"
 #include "export.h"
 #include "storage.h"
@@ -150,7 +153,9 @@ Window::Window(const QString &initial)
     shortcut(QKeySequence("Ctrl+Return"), [this] { build(); });
     shortcut(QKeySequence("Ctrl+Shift+V"), [this] { view->click(); });
     shortcut(QKeySequence("Ctrl+1"), [this] { navigation->click(); });
-    shortcut(QKeySequence("Ctrl+,"), [this] { settings(0); });
+    shortcut(QKeySequence("Ctrl+,"), [this] { preferences(); });
+    shortcut(QKeySequence("Ctrl+Alt+P"), [this] { settings(0); });
+    shortcut(QKeySequence("F7"), [this] { review(); });
     shortcut(QKeySequence("F1"), [this] { manual(this); });
     shortcut(QKeySequence("F2"), [this] { rename(); });
     shortcut(QKeySequence("Alt+Up"), [this] { shift(-1); });
@@ -193,13 +198,14 @@ void Window::topBar(QVBoxLayout *v)
     tool(r, "open", "open", "Открыть  ▾", "Проект, исходники или пример", [this] { openMenu(); });
     tool(r, "save", "save", "", "Сохранить проект · Ctrl+S", [this] { save(); });
     r->addStretch();
-    bookName =
-        tool(r, "projectName", "", "Новый проект", "Название и титульный лист", [this] { settings(0); });
-    bookName->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-    r->setStretchFactor(bookName, 5);
+    bookName = new ProjectButton;
+    bookName->setMaximumWidth(360);
+    r->addWidget(bookName);
+    connect(bookName, &QPushButton::clicked, this, [this] { settings(0); });
     r->addStretch();
     tool(r, "help", "help", "", "Инструкция и подсказки · F1", [this] { helpMenu(); });
-    tool(r, "settings", "settings", "Настройки", "Титул, PDF, код и вид · Ctrl+,", [this] { settings(0); });
+    tool(r, "preferences", "gear", "", "Настройки приложения · Ctrl+,", [this] { preferences(); });
+    tool(r, "settings", "settings", "Проект", "Титул, PDF и код · Ctrl+Alt+P", [this] { settings(0); });
     r->addSpacing(4);
     tool(r, "build", "pdf", "Собрать PDF", "Собрать отчёт · Ctrl+Enter", [this] { build(); }, true);
 }
@@ -414,10 +420,18 @@ void Window::status(QVBoxLayout *v)
     auto *r = strip(v, "status", 12, 32);
     r->setContentsMargins(12, 1, 12, 1);
     tool(r, "system", "tools", "Система", "Проверить компоненты и получить команды установки",
-         [this] { settings(5); });
+         [this] { preferences(2); });
+    tool(r, "review", "check", "Проверка", "Проверить страницы перед сборкой · F7", [this] { review(); });
     separator(r);
     saved = label("", "muted");
     r->addWidget(saved);
+    r->addStretch();
+    credit = tool(
+        r, "contact", "", "@madgek",
+        "Автор и главный разработчик — Белопольский Степан Сергеевич. По всем вопросам в Telegram @madgek",
+        [] { QDesktopServices::openUrl(QUrl("https://t.me/madgek")); });
+    credit->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    r->setStretchFactor(credit, 6);
     r->addStretch();
     summary = label("", "muted");
     r->addWidget(summary);
@@ -428,6 +442,12 @@ void Window::status(QVBoxLayout *v)
 
 void Window::apply()
 {
+    static_cast<ProjectButton *>(bookName)->setMotion(prefs.motion);
+    credit->setStyleSheet(QString("QPushButton {color:%1; font-size:%2pt; padding: 1px 3px;} "
+                                  "QPushButton:hover {color:%3; text-decoration:underline;}")
+                              .arg(ink.muted)
+                              .arg(qMax(9, prefs.size - 1))
+                              .arg(ink.accent));
     editor->apply(prefs);
     view->setChecked(prefs.preview);
     paper->setVisible(prefs.preview);
@@ -526,8 +546,12 @@ void Window::updateTitle()
 {
     auto title = project.pdf.title;
     setWindowTitle((modified ? "* " : "") + title + " — SARH");
-    bookName->setText(
-        bookName->fontMetrics().elidedText(title, Qt::ElideMiddle, qMax(90, bookName->width() - 32)));
+    bookName->setText(title);
+    bookName->setAccessibleName("Титульный лист. " + title);
+    const QString full = "Белопольский Степан Сергеевич   ·   @madgek";
+    credit->setText(credit->fontMetrics().horizontalAdvance(full) + 18 <= credit->width()       ? full
+                    : credit->width() > credit->fontMetrics().horizontalAdvance("@madgek") + 12 ? "@madgek"
+                                                                                                : "");
     bookName->setToolTip(title + "\nИзменить титульный лист");
     saved->setText(modified ? "Есть изменения" : path.isEmpty() ? "Новый проект" : "Сохранено");
     saved->setToolTip(path);
@@ -536,17 +560,43 @@ bool Window::settings(int tab)
 {
     auto old = project.pdf;
     auto root = project.root;
-    if (!preferencesDialog(this, project, prefs, tab))
+    if (!projectDialog(this, project, tab))
         return false;
     if (pdfJson(old) != pdfJson(project.pdf) || root != project.root)
         dirty();
+    preview->setFont(QFont(project.pdf.serif, project.pdf.bodySize));
+    updateTitle();
+    render();
+    return true;
+}
+void Window::preferences(int tab)
+{
+    if (!preferencesDialog(this, project, prefs, tab))
+        return;
     refreshing = true;
     setTheme(prefs);
     apply();
     refreshing = false;
     updateTitle();
     render();
-    return true;
+}
+bool Window::review(bool beforeExport)
+{
+    const auto result = reviewDialog(this, project, beforeExport);
+    if (result.page >= 0) {
+        pages->setCurrentRow(result.page);
+        auto block = editor->document()->findBlockByNumber(result.line - 1);
+        if (block.isValid()) {
+            QTextCursor cursor(block);
+            cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+            editor->setTextCursor(cursor);
+            editor->centerCursor();
+        }
+        editor->setFocus();
+    } else if (result.tab >= 0) {
+        settings(result.tab);
+    }
+    return result.proceed;
 }
 void Window::add()
 {
@@ -865,16 +915,11 @@ void Window::helpMenu()
     QMenu menu(this);
     menu.addAction("Руководство    F1", this, [this] { manual(this); });
     menu.addAction("Показать подсказки", this, &Window::showTour);
-    menu.addAction("Зависимости и команды установки", this, [this] { settings(5); });
-    menu.addAction("Параметры интерфейса", this, [this] { settings(4); });
+    menu.addAction("Проверить страницы    F7", this, [this] { review(); });
+    menu.addAction("Зависимости и команды установки", this, [this] { preferences(2); });
+    menu.addAction("Настройки приложения    Ctrl+,", this, [this] { preferences(); });
     menu.addSeparator();
-    menu.addAction("О программе", this, [this] {
-        QMessageBox::about(this, "О программе",
-                           "<b>SARH " + qApp->applicationVersion() +
-                               "</b><p>Редактор документации для C++ и Markdown.</p><p>Лицензия MIT. Шрифты "
-                               "Adobe распространяются по SIL OFL 1.1.</p><a "
-                               "href='https://github.com/majjrr/sarh'>Проект на GitHub</a>");
-    });
+    menu.addAction("О программе", this, [this] { aboutSarh(this, prefs.motion); });
     showMenu(menu, findChild<QPushButton *>("help"));
 }
 void Window::build()
@@ -887,6 +932,8 @@ void Window::build()
                 QMessageBox::Yes)
             return;
     }
+    if (!review(true))
+        return;
     auto name = project.pdf.title;
     name.replace('/', '-');
     QString dir = QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation);

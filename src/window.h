@@ -28,6 +28,8 @@ class Window : public QMainWindow
     void info();
     void dirty();
     bool settings(int tab);
+    void preferences(int tab = 0);
+    bool review(bool beforeExport = false);
     void add();
     void remove();
     void rename();
@@ -60,6 +62,7 @@ class Window : public QMainWindow
     Preview *preview;
     QWidget *panel, *paper, *searchPanel, *pageTools, *format;
     QPushButton *view = nullptr, *bookName = nullptr, *navigation = nullptr;
+    QPushButton *credit = nullptr;
     QLabel *folio = nullptr, *chapter = nullptr, *file = nullptr, *pos = nullptr, *saved = nullptr,
            *zoom = nullptr, *summary = nullptr;
     QLineEdit *query;

@@ -1,4 +1,5 @@
 #include "builder.h"
+#include "inspection.h"
 #include "buildlayout.h"
 
 #include <QElapsedTimer>
@@ -261,15 +262,14 @@ public:
     {
         QList<Chapter> chapters;
         QStringList ids;
-        const QRegularExpression valid(R"(^[A-Za-z_][A-Za-z0-9_-]*$)");
-        QSet<QString> used{"index", "refman", "files", "dirs", "annotated", "hierarchy", "namespaces"};
+        auto used = PageSyntax::reserved;
         for (const Page &page : project.pages) {
             checkStop(cancelled);
             if (!page.enabled)
                 continue;
             Chapter item = chapter(page);
             const auto originalId = item.id;
-            if (used.contains(item.id) || !valid.match(item.id).hasMatch()) {
+            if (used.contains(item.id) || !PageSyntax::validId.match(item.id).hasMatch()) {
                 int n = chapters.size() + 1;
                 do {
                     item.id = "sarhchapter" + QString::number(n++);
@@ -303,24 +303,11 @@ private:
     // printable equivalent. The original source and image stay unchanged.
     QString image(const Page &page, QString path, QString caption)
     {
-        path = path.trimmed();
-        if (path.startsWith('<') && path.endsWith('>'))
-            path = path.mid(1, path.size() - 2);
-        if (path.startsWith("file:"))
-            path = QUrl(path).toLocalFile();
-        else
-            path = QUrl::fromPercentEncoding(path.toUtf8());
-
-        QString base = !page.baseDir.isEmpty() ? page.baseDir : project.root;
-        if (!QDir::isAbsolutePath(path) && !base.isEmpty())
-            path = QDir::cleanPath(QDir(base).filePath(path));
+        path = PageSyntax::imagePath(page, project.root, path);
         QImageReader reader(path);
         reader.setAutoTransform(true);
         QImage picture;
-        const QFileInfo file(path);
-        static const QSet<QString> formats{"png", "jpg", "jpeg", "webp", "bmp", "gif"};
-        if (QDir::isAbsolutePath(path) && file.isFile() && file.size() <= 32 * 1024 * 1024
-            && formats.contains(file.suffix().toLower()))
+        if (PageSyntax::printableImage(path))
             picture = reader.read();
         if (picture.isNull()) {
             log(10, "Страница «" + page.title + "». Изображение недоступно, пропущено в PDF: " + path);
@@ -338,13 +325,8 @@ private:
 
     QString render(const Chapter &item)
     {
-        const QRegularExpression picture(R"re(!\[([^\]]*)\]\((<[^>]+>|(?:[^()]|\([^)]*\))+?)\s*(?:"[^"]*")?\)|<img\b[^>]*?\bsrc=["']([^"']+)["'][^>]*>)re",
-                                           QRegularExpression::CaseInsensitiveOption);
+        using namespace PageSyntax;
         const QRegularExpression alt(R"re(\balt=["']([^"']*)["'])re");
-        const QRegularExpression reference(R"([@\\](?:ref|subpage)\h+([\w.-]+))");
-        const QRegularExpression directive(R"re(^\s*[@\\]image\h+latex\h+(?:"([^"]+)"|(\S+))(?:\h+"([^"]*)")?\s*$)re");
-        const QRegularExpression link(R"(\]\(([^)]+\.md)\))");
-        const QRegularExpression marker(R"(^\s*(\x60{3,}|~{3,})(.*)$)");
         QString fence;
         QStringList lines = item.body.split('\n');
         for (auto &line : lines) {
@@ -387,7 +369,7 @@ private:
             }
             start = 0;
             while (true) {
-                auto match = link.match(line, start);
+                auto match = PageSyntax::link.match(line, start);
                 if (!match.hasMatch())
                     break;
                 QString key = QFileInfo(match.captured(1)).fileName();

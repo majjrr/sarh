@@ -1,9 +1,11 @@
 #include "window.h"
+#include "motion.h"
 #include "builder.h"
 #include "diagnostics.h"
 #include "storage.h"
 #include "zipimport.h"
 #include <QTranslator>
+#include <memory>
 
 namespace
 {
@@ -75,6 +77,7 @@ int main(int argc, char **argv)
     parser.addPositionalArgument("проект", "Папка исходников, .sarh, MD или ZIP", "[проект]");
     parser.addOption({"check", "Проверить компоненты"});
     parser.addOption({"build", "Собрать без окна. При успехе существующий PDF будет заменён.", "файл.pdf"});
+    parser.addOption({"no-splash", "Пропустить заставку при запуске"});
     parser.process(app);
     if (parser.isSet("check")) {
         QTextStream out(stdout);
@@ -93,7 +96,23 @@ int main(int argc, char **argv)
     QString path = parser.positionalArguments().value(0);
     if (parser.isSet("build"))
         return batch(path, parser.value("build"));
-    Window window(path);
-    window.show();
+    Preferences prefs;
+    prefs.read();
+    std::unique_ptr<Window> window;
+    auto open = [&] {
+        window = std::make_unique<Window>(path);
+        window->show();
+    };
+    if (prefs.motion && prefs.splash && !parser.isSet("no-splash")) {
+        setTheme(prefs);
+        auto *splash = new Splash;
+        QObject::connect(splash, &Splash::finished, &app, [&, splash] {
+            splash->deleteLater();
+            open();
+        });
+        splash->start();
+    } else {
+        open();
+    }
     return app.exec();
 }

@@ -7,6 +7,7 @@ class Editor : public QPlainTextEdit
     Q_OBJECT
   public:
     Editor();
+    static QPixmap themeSample(const Ink &colors, const QString &family, bool numbers);
     void apply(const Preferences &p);
     void insertMarkup(const QString &key);
 
@@ -15,6 +16,8 @@ class Editor : public QPlainTextEdit
     bool eventFilter(QObject *, QEvent *) override;
 
   private:
+    explicit Editor(const Ink &colors);
+    const Ink &colors;
     void currentLine();
     void margins();
     QWidget *gutter;

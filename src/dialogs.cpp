@@ -1,6 +1,7 @@
 #include "dialogs.h"
 #include "diagnostics.h"
 #include "storage.h"
+#include "editor.h"
 #include <QtConcurrent>
 
 PdfOptions defaultPdf()
@@ -53,7 +54,7 @@ void installFonts(QWidget *parent)
             .arg(count)
             .arg(target));
 }
-QWidget *systemTab(PdfOptions &options)
+QWidget *systemTab(const PdfOptions &options, QTabWidget *tabs)
 {
     auto *tab = new QWidget;
     auto *layout = new QVBoxLayout(tab);
@@ -93,7 +94,7 @@ QWidget *systemTab(PdfOptions &options)
         copy->setVisible(!command.isEmpty());
         copy->setProperty("command", command);
     });
-    QObject::connect(check, &QPushButton::clicked, tab, [=, &options] {
+    QObject::connect(check, &QPushButton::clicked, tab, [=] {
         check->setEnabled(false);
         copy->hide();
         result->setPlainText("Идёт проверка…");
@@ -101,85 +102,305 @@ QWidget *systemTab(PdfOptions &options)
     });
     QObject::connect(copy, &QPushButton::clicked, tab,
                      [=] { QApplication::clipboard()->setText(copy->property("command").toString()); });
-    check->click();
+    copy->hide();
+    QObject::connect(tabs, &QTabWidget::currentChanged, tab, [=] {
+        if (tabs->currentWidget() == tab && result->document()->isEmpty())
+            check->click();
+    });
     return tab;
 }
-} // namespace
-
-void manual(QWidget *parent, const QString &file)
+class SettingsDialog final : public QDialog
 {
-    QDialog d(parent);
-    d.setWindowTitle("Руководство SARH");
-    d.resize(800, 680);
-    auto *layout = new QVBoxLayout(&d);
-    auto *nav = new QHBoxLayout;
-    auto *text = new QTextBrowser;
-    text->setOpenLinks(false);
-    auto open = [=](const QString &path) {
-        QFile f(dataPath(path));
-        if (!f.open(QIODevice::ReadOnly)) {
-            text->setPlainText(f.errorString() + "\n" + f.fileName());
-            return;
-        }
-        text->document()->setBaseUrl(QUrl::fromLocalFile(QFileInfo(f).absolutePath() + "/"));
-        text->setMarkdown(QString::fromUtf8(f.readAll()));
-        text->moveCursor(QTextCursor::Start);
-    };
-    QObject::connect(text, &QTextBrowser::anchorClicked, &d, [=](const QUrl &url) {
-        if (url.scheme() == "https")
-            QDesktopServices::openUrl(url);
-        else if (url.isLocalFile() && url.path().endsWith(".md") &&
-                 QFileInfo(url.toLocalFile())
-                     .canonicalFilePath()
-                     .startsWith(QDir(dataPath(".")).canonicalPath() + "/"))
-            open(QDir(dataPath(".")).relativeFilePath(url.toLocalFile()));
-        else if (!url.fragment().isEmpty())
-            text->scrollToAnchor(url.fragment());
-    });
-    for (auto pair : QList<QPair<QString, QString>>{{"Работа в SARH", "docs/USER.md"},
-                                                    {"Установка", "docs/INSTALL.md"},
-                                                    {"Шрифты", "assets/fonts/README.md"},
-                                                    {"Разработка", "docs/DEVELOPER.md"}}) {
-        auto *b = button("", pair.first, pair.first);
-        nav->addWidget(b);
-        QObject::connect(b, &QPushButton::clicked, &d, [=] { open(pair.second); });
+  public:
+    QTabWidget *tabs = new QTabWidget;
+    QHBoxLayout *actions = new QHBoxLayout;
+    QPushButton *apply = button("check", "Применить", "Применить настройки", true);
+
+    SettingsDialog(QWidget *parent, const QString &id, const QString &title, const QSize &size)
+        : QDialog(parent)
+    {
+        setObjectName(id);
+        setWindowTitle(title);
+        resize(size.boundedTo(screen()->availableSize() - QSize(32, 80)));
+        auto *layout = new QVBoxLayout(this);
+        layout->setContentsMargins(16, 16, 16, 16);
+        layout->setSpacing(12);
+        layout->addWidget(tabs);
+        auto *cancel = button("", "Отмена", "Закрыть без изменений");
+        cancel->setObjectName("cancelSettings");
+        apply->setObjectName("applySettings");
+        apply->setDefault(true);
+        actions->addStretch();
+        actions->addWidget(cancel);
+        actions->addWidget(apply);
+        layout->addLayout(actions);
+        connect(cancel, &QPushButton::clicked, this, &QDialog::reject);
     }
-    nav->addStretch();
-    layout->addLayout(nav);
-    layout->addWidget(text);
-    auto *close = button("", "Закрыть", "Закрыть руководство");
-    layout->addWidget(close, 0, Qt::AlignRight);
-    QObject::connect(close, &QPushButton::clicked, &d, &QDialog::accept);
-    open(file);
-    d.exec();
-}
 
-bool preferencesDialog(QWidget *parent, Project &project, Preferences &prefs, int initialTab)
-{
-    auto p = project.pdf;
-    auto ui = prefs;
-    auto root = project.root;
-    QDialog d(parent);
-    d.setObjectName("preferences");
-    d.setWindowTitle("Настройки SARH");
-    d.resize(740, 630);
-    auto *layout = new QVBoxLayout(&d);
-    layout->setContentsMargins(16, 16, 16, 16);
-    layout->setSpacing(12);
-    auto *tabs = new QTabWidget;
-    layout->addWidget(tabs);
-    auto tab = [&](QString title) {
+    QWidget *tabPage(const QString &name)
+    {
         auto *area = new QScrollArea;
         area->setWidgetResizable(true);
         auto *page = new QWidget;
+        area->setWidget(page);
+        tabs->addTab(area, name);
+        return page;
+    }
+};
+
+QComboBox *fontChoice(QString &value, const QString &name)
+{
+    auto names = QFontDatabase::families(QFontDatabase::Cyrillic);
+    if (!names.contains("Source Code Pro Medium"))
+        names.prepend("Source Code Pro Medium");
+    if (!names.contains(value))
+        names.prepend(value);
+    auto *combo = new QComboBox;
+    combo->setAccessibleName(name);
+    combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    combo->setMinimumContentsLength(12);
+    combo->addItems(names);
+    combo->setCurrentText(value);
+    QObject::connect(combo, &QComboBox::currentTextChanged, combo, [&value](const QString &s) { value = s; });
+    return combo;
+}
+
+QSpinBox *integerChoice(int &value, const QString &name, int min, int max, const QString &suffix)
+{
+    auto *spin = new QSpinBox;
+    spin->setAccessibleName(name);
+    spin->setRange(min, max);
+    spin->setValue(value);
+    spin->setSuffix(suffix);
+    QObject::connect(spin, &QSpinBox::valueChanged, spin, [&value](int n) { value = n; });
+    return spin;
+}
+
+QCheckBox *toggle(bool &value, const QString &text, const QString &name = {})
+{
+    auto *box = new QCheckBox(text);
+    box->setObjectName(name);
+    box->setChecked(value);
+    QObject::connect(box, &QCheckBox::toggled, box, [&value](bool on) { value = on; });
+    return box;
+}
+
+class ThemeButton final : public QAbstractButton
+{
+    const Theme &theme;
+    QPixmap sample;
+
+  public:
+    explicit ThemeButton(int id) : theme(themes().at(id))
+    {
+        setCheckable(true);
+        setObjectName("theme" + QString::number(id));
+        setText(theme.name);
+        setAccessibleName(theme.name);
+        setToolTip((theme.dark ? "Тёмная тема «" : "Светлая тема «") + theme.name + "»");
+        setFocusPolicy(Qt::StrongFocus);
+        setCursor(Qt::PointingHandCursor);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+    }
+
+    void renderSample(const Preferences &ui)
+    {
+        sample = Editor::themeSample(theme.colors, ui.editor, ui.numbers);
+        update();
+    }
+
+    QSize sizeHint() const override { return {144, 84 + fontMetrics().height()}; }
+    QSize minimumSizeHint() const override { return {98, sizeHint().height()}; }
+
+  protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing);
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        const int h = qMin(78, (width() - 6) / 2);
+        const QRect view((width() - 2 * h) / 2, 80 - h, 2 * h, h);
+        QPainterPath clip;
+        clip.addRoundedRect(view, 4, 4);
+        p.save();
+        p.setClipPath(clip);
+        p.drawPixmap(view, sample);
+        p.restore();
+        const auto color = isChecked() ? ink.accent : underMouse() || hasFocus() ? ink.muted : ink.line;
+        p.setPen(QPen(QColor(color), isChecked() ? 2 : 1));
+        p.drawPath(clip);
+        if (hasFocus()) {
+            p.setPen(QPen(QColor(ink.accent), 1, Qt::DotLine));
+            p.drawRoundedRect(view.adjusted(-2, -2, 2, 2), 5, 5);
+        }
+        auto caption = font();
+        if (isChecked())
+            caption.setWeight(QFont::DemiBold);
+        p.setFont(caption);
+        p.setPen(QColor(isChecked() ? ink.accent : ink.fg));
+        const int checkWidth = isChecked() ? 20 : 0;
+        const auto name = p.fontMetrics().elidedText(text(), Qt::ElideRight, width() - checkWidth);
+        const int w = p.fontMetrics().horizontalAdvance(name);
+        const int left = (width() - w - checkWidth) / 2;
+        if (isChecked())
+            ::icon("check", ink.accent).paint(&p, left, 84, 16, fontMetrics().height());
+        p.drawText(left + checkWidth, 84, w + 1, fontMetrics().height(), Qt::AlignVCenter, name);
+    }
+};
+
+void appearanceTab(QWidget *page, Preferences &ui, QCheckBox *numbers)
+{
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(18, 14, 18, 16);
+    layout->setSpacing(8);
+    auto *group = new QButtonGroup(page);
+    QList<ThemeButton *> samples;
+    for (bool dark : {false, true}) {
+        layout->addWidget(label(dark ? "Тёмные темы" : "Светлые темы", "heading"));
+        auto *row = new QHBoxLayout;
+        row->setSpacing(8);
+        for (int id = 0; id < themes().size(); ++id) {
+            if (themes().at(id).dark != dark)
+                continue;
+            auto *option = new ThemeButton(id);
+            group->addButton(option, id);
+            samples.append(option);
+            option->setChecked(ui.theme == id);
+            row->addWidget(option, 1);
+        }
+        layout->addLayout(row);
+        layout->addSpacing(4);
+    }
+    QObject::connect(group, &QButtonGroup::idToggled, page, [&ui](int id, bool on) {
+        if (on)
+            ui.theme = id;
+    });
+    layout->addWidget(line());
+    layout->addSpacing(4);
+    layout->addWidget(label("Шрифты", "heading"));
+    auto *fonts = new QGridLayout;
+    fonts->setHorizontalSpacing(12);
+    fonts->setVerticalSpacing(8);
+    fonts->setColumnStretch(1, 1);
+    auto addFont = [&](int row, const QString &name, const QString &key, QString &family, int &size, int low,
+                       int high) {
+        auto *combo = fontChoice(family, "Шрифт · " + name);
+        combo->setObjectName(key + "Font");
+        auto *spin = integerChoice(size, "Размер · " + name, low, high, " пт");
+        spin->setObjectName(key + "Size");
+        auto *specimen = label("Аа 01");
+        specimen->setAlignment(Qt::AlignCenter);
+        specimen->setFixedWidth(120);
+        auto updateFont = [=] { specimen->setFont(QFont(combo->currentText(), spin->value())); };
+        QObject::connect(combo, &QComboBox::currentTextChanged, page, updateFont);
+        QObject::connect(spin, &QSpinBox::valueChanged, page, updateFont);
+        updateFont();
+        fonts->addWidget(label(name), row, 0);
+        fonts->addWidget(combo, row, 1);
+        fonts->addWidget(spin, row, 2);
+        fonts->addWidget(specimen, row, 3);
+        return combo;
+    };
+    addFont(0, "Интерфейс", "ui", ui.family, ui.size, 9, 15);
+    auto *editor = addFont(1, "Редактор", "editor", ui.editor, ui.editSize, 8, 26);
+    layout->addLayout(fonts);
+    layout->addStretch();
+
+    auto updateSamples = [samples, &ui] {
+        for (auto *option : samples)
+            option->renderSample(ui);
+    };
+    QObject::connect(editor, &QComboBox::currentTextChanged, page, updateSamples);
+    QObject::connect(numbers, &QCheckBox::toggled, page, updateSamples);
+    updateSamples();
+}
+
+QCheckBox *behaviorTab(QWidget *page, Preferences &ui)
+{
+    auto *layout = new QVBoxLayout(page);
+    layout->setContentsMargins(20, 16, 20, 16);
+    layout->setSpacing(8);
+    layout->addWidget(label("Запуск и анимация", "heading"));
+    layout->addWidget(toggle(ui.splash, "Показывать заставку при запуске", "splash"));
+    layout->addWidget(toggle(ui.motion, "Анимировать заставку, подсказки и предпросмотр", "motion"));
+    layout->addSpacing(8);
+    layout->addWidget(line());
+    layout->addSpacing(8);
+    layout->addWidget(label("Редактор и предпросмотр", "heading"));
+    auto *numbers = toggle(ui.numbers, "Показывать номера строк", "numbers");
+    layout->addWidget(numbers);
+    layout->addWidget(toggle(ui.preview, "Показывать предпросмотр справа", "preview"));
+    layout->addWidget(toggle(ui.sync, "Прокручивать предпросмотр вместе с текстом", "sync"));
+    auto *row = new QHBoxLayout;
+    auto *zoom = integerChoice(ui.zoom, "Масштаб предпросмотра", 70, 180, " %");
+    zoom->setSingleStep(10);
+    zoom->setObjectName("previewZoom");
+    row->addWidget(label("Масштаб предпросмотра"));
+    row->addWidget(zoom);
+    row->addStretch();
+    layout->addLayout(row);
+    layout->addSpacing(8);
+    layout->addWidget(line());
+    layout->addSpacing(8);
+    layout->addWidget(label("Файл настроек", "heading"));
+    auto *config = new QHBoxLayout;
+    auto *file = new QLineEdit(configPath());
+    file->setAccessibleName("Путь к файлу настроек");
+    file->setToolTip(configPath());
+    file->setReadOnly(true);
+    file->setCursorPosition(file->text().size());
+    auto *copy = button("copy", "", "Скопировать путь к файлу настроек");
+    auto *open = button("open", "Показать папку", "Открыть папку настроек в файловом менеджере");
+    open->setProperty("role", "outline");
+    QObject::connect(copy, &QPushButton::clicked, page, [=] {
+        QApplication::clipboard()->setText(configPath());
+        QToolTip::showText(copy->mapToGlobal(copy->rect().bottomLeft()), "Путь скопирован", copy);
+    });
+    QObject::connect(open, &QPushButton::clicked, page, [page] {
+        const auto dir = QFileInfo(configPath()).absolutePath();
+        if (!QDir().mkpath(dir) || !QDesktopServices::openUrl(QUrl::fromLocalFile(dir)))
+            QMessageBox::warning(page, "Файл настроек", "Не удалось открыть папку\n" + dir);
+    });
+    config->addWidget(file, 1);
+    config->addWidget(copy);
+    config->addWidget(open);
+    layout->addLayout(config);
+    layout->addStretch();
+    return numbers;
+}
+} // namespace
+
+bool preferencesDialog(QWidget *parent, const Project &project, Preferences &prefs, int initialTab)
+{
+    auto ui = prefs;
+    SettingsDialog d(parent, "preferences", "Настройки приложения · SARH", {840, 620});
+    auto *look = d.tabPage("Вид");
+    auto *numbers = behaviorTab(d.tabPage("Поведение"), ui);
+    appearanceTab(look, ui, numbers);
+    d.tabs->addTab(systemTab(project.pdf, d.tabs), "Система");
+    d.tabs->setCurrentIndex(initialTab);
+    QObject::connect(d.apply, &QPushButton::clicked, &d, &QDialog::accept);
+    if (!d.exec())
+        return false;
+    prefs = ui;
+    prefs.save();
+    return true;
+}
+
+bool projectDialog(QWidget *parent, Project &project, int initialTab)
+{
+    auto p = project.pdf;
+    auto root = project.root;
+    SettingsDialog d(parent, "projectSettings", "Параметры проекта · SARH", {740, 630});
+    auto *tabs = d.tabs;
+    auto tab = [&](QString title) {
+        auto *page = d.tabPage(title);
         auto *form = new QFormLayout(page);
         form->setContentsMargins(18, 18, 18, 18);
         form->setHorizontalSpacing(16);
         form->setVerticalSpacing(10);
         form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
         form->setRowWrapPolicy(QFormLayout::WrapLongRows);
-        area->setWidget(page);
-        tabs->addTab(area, title);
         return form;
     };
     auto field = [&](QFormLayout *form, QString text, QString &value, QString hint = "") {
@@ -192,20 +413,9 @@ bool preferencesDialog(QWidget *parent, Project &project, Preferences &prefs, in
         return e;
     };
     auto number = [&](QFormLayout *form, QString text, int &value, int low, int high, QString suffix = "") {
-        auto *e = new QSpinBox;
-        e->setRange(low, high);
-        e->setValue(value);
-        e->setSuffix(suffix);
-        QObject::connect(e, &QSpinBox::valueChanged, &d, [&value](int n) { value = n; });
-        form->addRow(text, e);
+        form->addRow(text, integerChoice(value, text, low, high, suffix));
     };
-    auto box = [&](QFormLayout *form, QString text, bool &value) {
-        auto *e = new QCheckBox(text);
-        e->setChecked(value);
-        QObject::connect(e, &QCheckBox::toggled, &d, [&value](bool on) { value = on; });
-        form->addRow(e);
-        return e;
-    };
+    auto box = [&](QFormLayout *form, QString text, bool &value) { form->addRow(toggle(value, text)); };
     auto choices = [&](QFormLayout *form, QString text, QStringList choices, int index) {
         auto *e = new QComboBox;
         e->addItems(choices);
@@ -214,15 +424,7 @@ bool preferencesDialog(QWidget *parent, Project &project, Preferences &prefs, in
         return e;
     };
     auto font = [&](QFormLayout *form, QString text, QString &value) {
-        auto names = QFontDatabase::families(QFontDatabase::Cyrillic);
-        if (!names.contains("Source Code Pro Medium"))
-            names.prepend("Source Code Pro Medium");
-        if (!names.contains(value))
-            names.prepend(value);
-        auto *e = choices(form, text, names, names.indexOf(value));
-        e->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
-        QObject::connect(e, &QComboBox::currentTextChanged, &d, [&value](const QString &s) { value = s; });
-        return e;
+        form->addRow(text, fontChoice(value, text));
     };
     auto note = [&](QFormLayout *form, QString text) {
         auto *l = label(text, "muted");
@@ -307,7 +509,7 @@ bool preferencesDialog(QWidget *parent, Project &project, Preferences &prefs, in
     fontRow->addStretch();
     print->addRow(fontRow);
     QObject::connect(install, &QPushButton::clicked, &d, [&] { installFonts(&d); });
-    QObject::connect(fonts, &QPushButton::clicked, &d, [&] { manual(&d, "assets/fonts/README.md"); });
+    QObject::connect(fonts, &QPushButton::clicked, &d, [&] { manual(&d, "docs/FONTS.md"); });
     auto *code = tab("Код");
     path(code, "Папка исходников", root, true);
     font(code, "Моноширинный шрифт", p.mono);
@@ -323,40 +525,11 @@ bool preferencesDialog(QWidget *parent, Project &project, Preferences &prefs, in
     box(code, "Графы связей классов и файлов (Graphviz)", p.graphs);
     note(code,
          "Папку можно заменить без изменения страниц. Сборку запускайте только для доверенных проектов.");
-    auto *look = tab("Вид");
-    auto *theme = choices(look, "Тема", {"Бумага", "Графит", "Чертёж"}, ui.theme);
-    theme->setObjectName("theme");
-    QObject::connect(theme, &QComboBox::currentIndexChanged, &d, [&](int n) { ui.theme = n; });
-    font(look, "Интерфейс", ui.family);
-    number(look, "Размер интерфейса", ui.size, 9, 15, " пт");
-    font(look, "Редактор", ui.editor);
-    number(look, "Размер в редакторе", ui.editSize, 8, 26, " пт");
-    box(look, "Номера строк", ui.numbers);
-    box(look, "Прокручивать просмотр вместе с текстом", ui.sync);
-    box(look, "Плавное появление подсказок и просмотра", ui.motion);
-    note(look, "Файл настроек\n" + configPath());
-    auto *config = button("open", "Показать папку настроек", "Открыть в файловом менеджере");
-    look->addRow(config);
-    QObject::connect(config, &QPushButton::clicked, &d, [] {
-        auto dir = QFileInfo(configPath()).absolutePath();
-        QDir().mkpath(dir);
-        QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
-    });
-    tabs->addTab(systemTab(p), "Система");
     tabs->setCurrentIndex(initialTab);
-    auto *actions = new QHBoxLayout;
     auto *remember = new QCheckBox("Запомнить оформление для новых проектов");
     remember->setToolTip("Включая сведения об авторе, без названия, версии, номера и папки кода");
-    actions->addWidget(remember);
-    actions->addStretch();
-    auto *cancel = button("", "Отмена", "Закрыть без изменений");
-    actions->addWidget(cancel);
-    auto *save = button("check", "Применить", "Применить настройки", true);
-    actions->addWidget(save);
-    layout->addLayout(actions);
-    save->setObjectName("applySettings");
-    QObject::connect(cancel, &QPushButton::clicked, &d, &QDialog::reject);
-    QObject::connect(save, &QPushButton::clicked, &d, [&] {
+    d.actions->insertWidget(0, remember);
+    QObject::connect(d.apply, &QPushButton::clicked, &d, [&] {
         if (p.title.isEmpty()) {
             tabs->setCurrentIndex(0);
             title->setFocus();
@@ -379,8 +552,6 @@ bool preferencesDialog(QWidget *parent, Project &project, Preferences &prefs, in
     });
     if (!d.exec())
         return false;
-    prefs = ui;
-    prefs.save();
     project.root = root;
     project.pdf = p;
     return true;

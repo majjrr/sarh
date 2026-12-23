@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(sarh VERSION 1.0.0 LANGUAGES CXX)
+project(sarh VERSION 2.0.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -7,10 +7,11 @@ include(CTest)
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Svg Concurrent)
 add_library(sarh_core STATIC
     src/storage.cpp src/templates.cpp src/zipimport.cpp
-    src/diagnostics.cpp src/builder.cpp src/buildlayout.cpp)
+    src/inspection.cpp src/diagnostics.cpp src/builder.cpp src/buildlayout.cpp)
 target_include_directories(sarh_core PUBLIC src)
 target_link_libraries(sarh_core PUBLIC Qt6::Gui)
 add_library(sarh_ui STATIC
+    src/motion.cpp src/guide.cpp src/review.cpp
     src/style.cpp src/editor.cpp src/dialogs.cpp src/export.cpp src/window.cpp src/tour.cpp)
 target_link_libraries(sarh_ui PUBLIC sarh_core Qt6::Widgets Qt6::Svg Qt6::Concurrent)
 add_executable(sarh src/main.cpp)
@@ -30,7 +31,7 @@ install(FILES packaging/sarh.desktop DESTINATION share/applications)
 
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
-    foreach(name IN ITEMS storage ui builder diagnostics zipimport export)
+    foreach(name IN ITEMS storage inspection ui builder diagnostics zipimport export)
         add_executable(test_${name} tests/test_${name}.cpp)
         target_link_libraries(test_${name} PRIVATE sarh_ui Qt6::Test)
         add_dependencies(test_${name} copy_assets copy_examples copy_docs)

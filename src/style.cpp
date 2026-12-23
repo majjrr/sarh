@@ -2,17 +2,65 @@
 #include "storage.h"
 #include <QSvgRenderer>
 
-Ink ink;
+Ink ink, paperInk;
+
+const QList<Theme> &themes()
+{
+    // The positions are saved in settings.ini. Append new themes instead of
+    // changing existing IDs. The chooser groups them by brightness.
+    // clang-format off
+    static const QList<Theme> palettes{
+        {"Бумага", false,
+         {"#F3F6F5", "#FFFFFF", "#1F302F", "#566A68", "#D9E1DE", "#086B5B", "#FFFFFF",
+          "#D8EDE6", "#945012", "#B9392C", "#285DA0"}},
+        {"Графит", true,
+         {"#1B2124", "#222A2D", "#E0EBE8", "#A6B8B7", "#38474A", "#78D6BB", "#122C27",
+          "#244B43", "#FFBC6B", "#FFA397", "#9FC3FF"}, 0},
+        {"Чертёж", false,
+         {"#EAF0F5", "#FCFDFE", "#20354B", "#50677C", "#CEDAE5", "#245D91", "#FFFFFF",
+          "#D6E6F7", "#93500E", "#AC3730", "#175D71"}},
+        {"Пергамент", false,
+         {"#F3EBDD", "#FFFAF0", "#382D23", "#705C46", "#E0D3BF", "#8B401F", "#FFFFFF",
+          "#F4DFC9", "#765500", "#B13027", "#1E6259"}},
+        {"Сирень", false,
+         {"#F0ECF5", "#FCFAFF", "#382E46", "#655776", "#DDD5E7", "#764184", "#FFFFFF",
+          "#E9DBF1", "#945109", "#AC3441", "#394EA0"}},
+        {"Сад", false,
+         {"#EAF0E2", "#F8FCF3", "#293727", "#54654F", "#D1DFCB", "#396227", "#FFFFFF",
+          "#D8EACA", "#8F4E12", "#AC3730", "#245D7A"}},
+        {"Полночь", true,
+         {"#111C2E", "#19273D", "#E4ECFA", "#A9BED7", "#354A67", "#91C5FF", "#10284A",
+          "#233F65", "#FFC070", "#FF998D", "#81DCCD"}, 2},
+        {"Уголь", true,
+         {"#1D1B19", "#292521", "#FAEEDF", "#C7B6A1", "#51463C", "#FFB977", "#382110",
+          "#533722", "#F5D672", "#FF9F9F", "#8ED8C7"}, 3},
+        {"Слива", true,
+         {"#201A28", "#2B2335", "#F1E9F9", "#C3B1D1", "#4F3E5F", "#E1ABF4", "#301739",
+          "#4F335D", "#FFD288", "#FFA0AC", "#A9CBFF"}, 4},
+        {"Хвоя", true,
+         {"#10211F", "#192E29", "#E3EFE6", "#A9C3BA", "#375449", "#ABDE8E", "#183320",
+          "#2B493A", "#FCCA86", "#FFA79A", "#84D8EA"}, 5},
+    };
+    // clang-format on
+    return palettes;
+}
+
+static int themeIndex(int id)
+{
+    return id >= 0 && id < themes().size() ? id : 0;
+}
+
 void Preferences::read()
 {
     QSettings s(configPath(), QSettings::IniFormat);
     s.beginGroup("interface");
-    theme = qBound(0, s.value("theme", 0).toInt(), 2);
+    theme = themeIndex(s.value("theme", 0).toInt());
     family = s.value("family", family).toString();
     editor = s.value("editor", editor).toString();
     size = qBound(9, s.value("size", size).toInt(), 15);
     editSize = qBound(8, s.value("editSize", editSize).toInt(), 26);
     motion = s.value("motion", true).toBool();
+    splash = s.value("splash", true).toBool();
     preview = s.value("preview", true).toBool();
     numbers = s.value("numbers", true).toBool();
     sync = s.value("sync", true).toBool();
@@ -28,6 +76,7 @@ void Preferences::save() const
     s.setValue("size", size);
     s.setValue("editSize", editSize);
     s.setValue("motion", motion);
+    s.setValue("splash", splash);
     s.setValue("preview", preview);
     s.setValue("numbers", numbers);
     s.setValue("sync", sync);
@@ -41,13 +90,9 @@ void loadFonts()
 }
 void setTheme(const Preferences &p)
 {
-    const Ink themes[] = {{"#F3F6F5", "#FFFFFF", "#1F302F", "#566A68", "#D9E1DE", "#086B5B", "#FFFFFF",
-                           "#D8EDE6", "#945012", "#B9392C", "#285DA0"},
-                          {"#1B2124", "#222A2D", "#E0EBE8", "#A6B8B7", "#38474A", "#78D6BB", "#122C27",
-                           "#244B43", "#FFBC6B", "#FFA397", "#9FC3FF"},
-                          {"#EAF0F5", "#FCFDFE", "#20354B", "#50677C", "#CEDAE5", "#245D91", "#FFFFFF",
-                           "#D6E6F7", "#93500E", "#AC3730", "#175D71"}};
-    ink = themes[p.theme];
+    const Theme &theme = themes().at(themeIndex(p.theme));
+    ink = theme.colors;
+    paperInk = theme.dark ? themes().at(themeIndex(theme.paper)).colors : ink;
     qApp->setFont(QFont(p.family, p.size));
     QPalette pal;
     for (auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText, QPalette::ToolTipText})
@@ -59,12 +104,33 @@ void setTheme(const Preferences &p)
     pal.setColor(QPalette::HighlightedText, QColor(ink.on));
     pal.setColor(QPalette::PlaceholderText, QColor(ink.muted));
     pal.setColor(QPalette::Link, QColor(ink.link));
+    pal.setColor(QPalette::LinkVisited, QColor(ink.link));
+    pal.setColor(QPalette::Light, QColor(theme.dark ? ink.line : ink.surface));
+    pal.setColor(QPalette::Midlight, QColor(theme.dark ? ink.surface : ink.bg));
+    pal.setColor(QPalette::Mid, QColor(ink.line));
+    pal.setColor(QPalette::Dark, QColor(theme.dark ? ink.bg : ink.muted));
+    pal.setColor(QPalette::Shadow, QColor(theme.dark ? ink.bg : ink.fg));
+    pal.setColor(QPalette::BrightText, QColor(ink.error));
+    for (auto role : {QPalette::WindowText, QPalette::Text, QPalette::ButtonText})
+        pal.setColor(QPalette::Disabled, role, QColor(ink.muted));
+    pal.setColor(QPalette::Disabled, QPalette::Base, QColor(ink.bg));
+    pal.setColor(QPalette::Disabled, QPalette::Highlight, QColor(ink.select));
+    pal.setColor(QPalette::Disabled, QPalette::HighlightedText, QColor(ink.muted));
+#if QT_VERSION >= QT_VERSION_CHECK(6, 6, 0)
+    pal.setColor(QPalette::Accent, QColor(ink.accent));
+#endif
     qApp->setPalette(pal);
     QString css = R"css(
         QMainWindow, QDialog, #top, #bar, #area {background:%2;}
         #side, #status, #canvas, #pages {background:%1;}
         #divider, QSplitter::handle {background:%5;}
         QSplitter::handle:hover {background:%6;}
+        QCheckBox {spacing:8px; min-height:24px;}
+        QCheckBox:disabled, QLabel:disabled {color:%4;}
+        QCheckBox::indicator {width:15px;height:15px;}
+        QCheckBox::indicator:unchecked {width:13px; height:13px; border:1px solid %4; background:%2; border-radius:3px;}
+        QCheckBox::indicator:unchecked:hover {border-color:%6; background:%8;}
+        QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {background:%1; color:%4;}
         QLabel#muted {color:%4;}
         QLabel#heading {font-weight:600;}
         QLabel#bad {color:%9;}
@@ -97,6 +163,7 @@ void setTheme(const Preferences &p)
         QPlainTextEdit, QTextBrowser, QListWidget, QScrollArea {border:0;}
         QTabWidget::pane {border:1px solid %5;}
         QTabBar::tab {padding:8px 14px;background:%1;color:%4;border-bottom:2px solid %5;}
+        QTabBar::tab:hover {background:%8;color:%3;}
         QTabBar::tab:selected {background:%2;color:%6;border-color:%6;}
         QScrollBar:vertical {background:transparent;width:10px;}
         QScrollBar:horizontal {background:transparent;height:10px;}
@@ -106,11 +173,14 @@ void setTheme(const Preferences &p)
         QScrollBar::add-page,QScrollBar::sub-page {background:transparent;}
         QProgressBar {background:%1; border:0; max-height:5px;}
         QProgressBar::chunk {background:%6;}
-        #sheet {background:white;border:1px solid #D4DBD8;}
-        #paper {color:#212E2B;background:white;selection-background-color:#156555;selection-color:white;}
-        #paperTitle {color:#53615D;}
+        #sheet {background:white;border:1px solid %5;}
+        #paper {color:@text@;background:white;selection-background-color:@highlight@;selection-color:white;}
+        #paperTitle {color:@caption@;}
         #coach {border:1px solid %6;border-radius:8px;}
     )css";
+    css.replace("@text@", paperInk.fg)
+        .replace("@highlight@", paperInk.accent)
+        .replace("@caption@", paperInk.muted);
     css.replace("@down@", dataPath("assets/down.svg")).replace("@up@", dataPath("assets/up.svg"));
     qApp->setStyleSheet(
         css.arg(ink.bg, ink.surface, ink.fg, ink.muted, ink.line, ink.accent, ink.on, ink.select, ink.error));
@@ -134,6 +204,9 @@ QIcon icon(const QString &key, QString color)
         {"plus", "M12 4V20M4 12H20"},
         {"import", "M12 3V15L7 10M12 15L17 10M3 15V20H21V15"},
         {"pdf", "M4 16V21H20V16M12 15V3M7 8L12 3L17 8"},
+        {"gear", "M9.6 2h4.8l.5 2.8 1.8 1 2.6-1 2.4 4.1-2.2 1.9v2.4l2.2 1.9-2.4 4.1-2.6-1-1.8 1-.5 "
+                 "2.8H9.6l-.5-2.8-1.8-1-2.6 1-2.4-4.1 2.2-1.9v-2.4L2.3 8.9l2.4-4.1 2.6 1 1.8-1ZM15.5 12a3.5 "
+                 "3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0"},
         {"settings", "M3 6H8M12 6H21M3 12H14M18 12H21M3 18H6M10 18H21M12 6a2 2 0 1 1-4 0a2 2 0 1 1 4 0M18 "
                      "12a2 2 0 1 1-4 0a2 2 0 1 1 4 0M10 18a2 2 0 1 1-4 0a2 2 0 1 1 4 0"},
         {"check", "M4 12L9 17L20 6"},
