@@ -6,7 +6,15 @@
 
 ## Установка
 
-Выберите установщик в [выпусках](https://github.com/majjrr/sarh/releases). Для Ubuntu x86-64 нужен файл `.deb`, для Fedora x86-64 — `.rpm`. Файл `.run` собирает программу из исходников в домашнем каталоге. Вариант установки из архива репозитория и полный список зависимостей приведены в [инструкции](docs/INSTALL.md).
+Скачайте один установщик [версии 1.0.0](https://github.com/majjrr/sarh/releases/tag/1.0.0). Откройте терминал в папке загрузки.
+
+| Система | Установщик | Команда |
+| --- | --- | --- |
+| Ubuntu 24.04 или 26.04, x86-64 | [DEB](https://github.com/majjrr/sarh/releases/download/1.0.0/sarh_1.0.0_amd64.deb) | `sudo apt install ./sarh_1.0.0_amd64.deb` |
+| Fedora 44, x86-64 | [RPM](https://github.com/majjrr/sarh/releases/download/1.0.0/sarh-1.0.0-1.x86_64.rpm) | `sudo dnf install ./sarh-1.0.0-1.x86_64.rpm` |
+| Сборка в домашней папке | [RUN](https://github.com/majjrr/sarh/releases/download/1.0.0/sarh-1.0.0-linux.run) | Сначала `bash sarh-1.0.0-linux.run --deps`, после установки зависимостей `bash sarh-1.0.0-linux.run` |
+
+Посмотрите [пример готового отчёта](https://github.com/majjrr/sarh/releases/download/1.0.0/SARH-example.pdf) с оглавлением, кодом и графами классов. В [инструкции по установке](docs/INSTALL.md) есть команды для проверки контрольных сумм и список зависимостей.
 
 После установки Doxygen, XeLaTeX и модулей TeX Live можно работать без интернета. Шрифты Adobe Source уже в комплекте. Doxywizard и TeXstudio для сборки не требуются.
 
