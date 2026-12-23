@@ -10,8 +10,10 @@ version=$(sed -nE 's/^project\(sarh VERSION ([0-9.]+) .*/\1/p' CMakeLists.txt)
 file="$out/sarh-${version:?Нет версии в CMakeLists.txt}-linux.run"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
+manuals=(README.md DESIGN.md)
+if [[ -f CONTRIBUTING.md ]]; then manuals+=(CONTRIBUTING.md); fi
 tar --sort=name --owner=0 --group=0 --mtime='@0' -czf "$work/src.tgz" \
-    CMakeLists.txt LICENSE README.md packaging src assets docs examples tests
+    CMakeLists.txt LICENSE "${manuals[@]}" packaging src assets docs examples tests
 checksum=$(sha256sum "$work/src.tgz" | cut -d' ' -f1)
 {
 cat <<'STUB'

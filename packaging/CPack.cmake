@@ -31,7 +31,10 @@ set(CPACK_DEBIAN_PACKAGE_SUGGESTS "doxygen-gui, doxyqml")
 
 set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 set(CPACK_RPM_PACKAGE_LICENSE "MIT AND OFL-1.1")
-set(CPACK_RPM_SPEC_MORE_DEFINE "%global __provides_exclude_from ^/usr/share/sarh/assets/fonts/.*$")
+set(CPACK_RPM_PACKAGE_DESCRIPTION "${CPACK_PACKAGE_DESCRIPTION}")
+set(CPACK_RPM_PACKAGE_RELOCATABLE OFF)
+set(CPACK_RPM_SPEC_MORE_DEFINE "%global _buildhost localhost
+%global __provides_exclude_from ^/usr/share/sarh/assets/fonts/.*$")
 set(CPACK_RPM_PACKAGE_GROUP "Development/Tools")
 set(CPACK_RPM_PACKAGE_REQUIRES "qt6-qtbase-gui, qt6-qttranslations, libarchive, qt6-qtsvg, doxygen, doxygen-latex, texlive-xetex, texlive-changepage, texlive-collection-langcyrillic, graphviz, poppler-utils")
 set(CPACK_RPM_EXCLUDE_FROM_AUTO_FILELIST_ADDITION

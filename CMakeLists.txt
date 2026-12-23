@@ -24,7 +24,7 @@ foreach(dir IN ITEMS assets docs examples)
     install(DIRECTORY ${dir} DESTINATION share/sarh)
 endforeach()
 install(TARGETS sarh RUNTIME DESTINATION bin)
-install(FILES LICENSE README.md DESTINATION share/sarh)
+install(FILES LICENSE README.md CONTRIBUTING.md DESIGN.md DESTINATION share/sarh)
 install(FILES assets/sarh.svg DESTINATION share/icons/hicolor/scalable/apps)
 install(FILES packaging/sarh.desktop DESTINATION share/applications)
 
