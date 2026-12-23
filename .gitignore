@@ -1,0 +1,7 @@
+/build*/
+/dist/
+/out/
+*.user
+*.sarh
+*.pdf
+/.cache/
