@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=SARH
+GenericName=Documentation editor
+GenericName[ru]=Редактор документации
+Comment=Build PDF reports from Markdown and code with Doxygen
+Comment[ru]=Собрать отчёт PDF из Markdown и комментариев в коде
+Exec=sarh
+Icon=sarh
+Terminal=false
+Categories=Development;Documentation;Qt;
+Keywords=Markdown;Doxygen;XeLaTeX;PDF;
+Keywords[ru]=Markdown;Doxygen;XeLaTeX;PDF;отчёт;документация;
+StartupNotify=true
