@@ -1,0 +1,128 @@
+name: Linux packages
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Опубликовать выпуск с версией из CMakeLists.txt
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: ubuntu-24.04
+            image: ubuntu:24.04
+            generator: DEB
+          - system: fedora-44
+            image: registry.fedoraproject.org/fedora:44
+            generator: RPM
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    timeout-minutes: 40
+    env:
+      LANG: C.UTF-8
+      QT_QPA_PLATFORM: offscreen
+      SARH_VERIFY_DEPS: "1"
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Ubuntu dependencies
+        if: matrix.generator == 'DEB'
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates build-essential cmake ninja-build qt6-base-dev qt6-svg-dev qt6-translations-l10n qt6-qpa-plugins libarchive13t64 doxygen doxygen-latex texlive-xetex texlive-lang-cyrillic graphviz poppler-utils desktop-file-utils zip
+      - name: Fedora dependencies
+        if: matrix.generator == 'RPM'
+        run: |
+          dnf -y install git gcc-c++ cmake ninja-build qt6-qtbase-devel qt6-qtsvg-devel qt6-qttranslations libarchive doxygen doxygen-latex texlive-xetex texlive-changepage texlive-collection-langcyrillic graphviz poppler-utils desktop-file-utils rpm-build zip
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test
+        run: |
+          desktop-file-validate packaging/sarh.desktop
+          (cd assets/fonts && sha256sum -c SHA256SUMS)
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+          cmake --build build --parallel 2
+          ctest --test-dir build --output-on-failure
+      - name: Package
+        run: |
+          cpack --config build/CPackConfig.cmake -G ${{ matrix.generator }} -B dist
+          if [ "${{ matrix.generator }}" = DEB ]; then
+            apt-get install -y ./dist/*.deb
+            bash packaging/make-run.sh dist
+            bash dist/*.run --deps
+          else
+            dnf -y install ./dist/*.rpm
+          fi
+          /usr/bin/sarh --check
+          /usr/bin/sarh --build /tmp/example.pdf /usr/share/sarh/examples/calculator
+          pdfinfo /tmp/example.pdf
+          (cd /usr/share/sarh/assets/fonts && sha256sum -c SHA256SUMS)
+          (cd dist && sha256sum -c ./*.sha256)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sarh-${{ matrix.system }}
+          if-no-files-found: error
+          path: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.run
+            dist/*.sha256
+
+  ubuntu-compatibility:
+    needs: package
+    runs-on: ubuntu-latest
+    container: ubuntu:26.04
+    timeout-minutes: 25
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sarh-ubuntu-24.04
+          path: dist
+      - name: Install the 24.04 build on 26.04
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ./dist/*.deb
+          /usr/bin/sarh --check
+          /usr/bin/sarh --build /tmp/example.pdf /usr/share/sarh/examples/calculator
+          pdfinfo /tmp/example.pdf
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') || (inputs.publish && github.ref == 'refs/heads/main')
+    needs: ubuntu-compatibility
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish completed packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -nE 's/^project\(sarh VERSION ([0-9.]+) .*/\1/p' CMakeLists.txt)
+          tag="v${version:?Отсутствует номер версии}"
+          if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$tag" ]]; then
+            echo "Версия CMake не соответствует метке $GITHUB_REF_NAME" >&2
+            exit 1
+          fi
+          (cd dist && sha256sum -c ./*.sha256)
+          gh release create "$tag" dist/* --target "$GITHUB_SHA" --title "SARH $version" --generate-notes
