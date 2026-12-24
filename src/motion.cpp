@@ -45,7 +45,7 @@ Splash::Splash(QWidget *parent)
 {
     setObjectName("splash");
     setWindowTitle("SARH");
-    setAccessibleName("SARH. Сборка PDF из кода и Markdown");
+    setAccessibleName("SARH. Отчёты Writer и документация Doxygen");
     setAccessibleDescription("Щёлкните мышью или нажмите любую клавишу, чтобы пропустить заставку.");
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_TranslucentBackground);
@@ -240,7 +240,7 @@ void Splash::paintEvent(QPaintEvent *)
     p.setOpacity(description);
     p.setFont(face("Source Serif 4", 21));
     p.drawText(QRectF(0, center.y() + side * .5 + 12, frameWidth, 36), Qt::AlignCenter,
-               "Сборка PDF из кода и Markdown");
+               "Отчёты Writer и документация Doxygen");
 
     const qreal credit = ramp(.63, .73, progress);
     p.setOpacity(credit);
@@ -378,4 +378,215 @@ void ProjectButton::paintEvent(QPaintEvent *)
     pencil.lineTo(16, 10);
     p.setBrush(Qt::NoBrush);
     p.drawPath(pencil);
+}
+
+BuildButton::BuildButton(QWidget *parent) : QPushButton("Собрать PDF", parent)
+{
+    setObjectName("build");
+    setProperty("glyph", "pdf");
+    setProperty("role", "primary");
+    setAutoDefault(false);
+    setCursor(Qt::PointingHandCursor);
+    setToolTip("Собрать отчёт · Ctrl+Enter");
+    setAccessibleDescription(toolTip());
+    setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+    hover.setEasingCurve(QEasingCurve::OutCubic);
+    pulse.setDuration(340);
+    pulse.setStartValue(0.);
+    pulse.setEndValue(1.);
+    for (auto *animation : {&hover, &pulse})
+        connect(animation, &QVariantAnimation::valueChanged, this, [this] { update(); });
+    connect(this, &QPushButton::pressed, this, [this] {
+        if (animated) {
+            pulse.stop();
+            pulse.start();
+        }
+    });
+}
+
+void BuildButton::setMotion(bool enabled)
+{
+    animated = enabled;
+    if (!animated)
+        pulse.stop();
+    transition();
+}
+
+QSize BuildButton::sizeHint() const
+{
+    const QFontMetrics metrics(projectFont(font()));
+    return {metrics.horizontalAdvance(text()) + 54, qMax(36, metrics.height() + 14)};
+}
+
+bool BuildButton::event(QEvent *e)
+{
+    const bool handled = QPushButton::event(e);
+    switch (e->type()) {
+    case QEvent::Enter:
+    case QEvent::Leave:
+        inside = e->type() == QEvent::Enter;
+        transition();
+        break;
+    case QEvent::FocusIn:
+    case QEvent::FocusOut:
+    case QEvent::EnabledChange:
+        transition();
+        break;
+    default:
+        break;
+    }
+    return handled;
+}
+
+void BuildButton::transition()
+{
+    const qreal target = isEnabled() && (inside || hasFocus()) ? 1. : 0.;
+    const qreal current = hover.currentValue().toReal();
+    hover.stop();
+    hover.setDuration(animated ? 210 : 0);
+    hover.setStartValue(current);
+    hover.setEndValue(target);
+    hover.start();
+}
+
+void BuildButton::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    const qreal amount = hover.currentValue().toReal();
+    const qreal press = pulse.state() == QAbstractAnimation::Running
+                            ? std::sin(tau * .5 * pulse.currentValue().toReal())
+                            : 0.;
+    const QColor textColor(isEnabled() ? ink.on : ink.muted);
+    const QColor base(isEnabled() ? ink.accent : ink.line);
+    const QRectF frame(.5, .5, width() - 1, height() - 1);
+    p.setPen(hasFocus() ? QPen(QColor(ink.fg), 1) : QPen(Qt::NoPen));
+    p.setBrush(blend(base, QColor(ink.fg), .17 * amount + .12 * press));
+    p.drawRoundedRect(frame, 4, 4);
+
+    p.translate(0, isDown() ? 1 : 0);
+    p.setPen(textColor);
+    p.setFont(projectFont(font()));
+    p.drawText(frame.adjusted(40, 0, -6, 0), Qt::AlignVCenter | Qt::AlignLeft, text());
+
+    // Three sheets lift away from one another, then snap back into one stack.
+    p.translate(22, height() * .5);
+    p.setPen(QPen(textColor, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    const qreal spread = amount * (1. - press);
+    const qreal spacing = 4. + 2. * spread - 2.5 * press;
+    for (int i = 1; i >= -1; --i) {
+        p.save();
+        p.translate(1.5 * i * spread, i * spacing);
+        p.rotate(i * 9 * spread);
+        const QPointF edge[] = {{-8, 0}, {0, 4}, {8, 0}, {0, -4}};
+        if (i == -1) {
+            p.setBrush(textColor);
+            p.drawPolygon(edge, 4);
+        } else {
+            p.drawPolyline(edge, 3);
+        }
+        p.restore();
+    }
+}
+
+namespace
+{
+// Orthographic projection. As each block lands, the top and side faces
+// disappear edge-on and the front face fits its slot in the progress rule.
+void drawBlock(QPainter &p, QPointF at, qreal slot, qreal phase, qreal lock, QColor color)
+{
+    const qreal free = 1. - lock;
+    const auto turn = QQuaternion::fromEulerAngles((-31. + 15. * std::sin(phase)) * free,
+                                                   (36. + 21. * std::cos(phase) + 180. * lock) * free,
+                                                   12. * std::sin(phase * .7) * free);
+    const QVector3D axes[] = {turn.rotatedVector({1, 0, 0}), turn.rotatedVector({0, 1, 0}),
+                              turn.rotatedVector({0, 0, 1})};
+    const qreal radius = slot * .30;
+    auto project = [&](QVector3D v) {
+        return at + QPointF(v.x() * (radius * free + slot * .5 * lock), v.y() * (radius * free + 5 * lock));
+    };
+    for (int i = 0; i < 3; ++i) {
+        const auto n = axes[i].z() > 0 ? axes[i] : -axes[i];
+        const auto a = axes[(i + 1) % 3], b = axes[(i + 2) % 3];
+        const qreal light = (-.56 * n.y() - .22 * n.x() - .17) * free;
+        const QColor face = blend(color, light > 0 ? Qt::white : Qt::black, std::abs(light));
+        p.setPen(QPen(face, .6));
+        p.setBrush(face);
+        const QPointF corners[] = {project(n + a + b), project(n - a + b), project(n - a - b),
+                                   project(n + a - b)};
+        p.drawPolygon(corners, 4);
+    }
+}
+} // namespace
+
+BuildProgress::BuildProgress(QWidget *parent) : QProgressBar(parent)
+{
+    setObjectName("buildProgress");
+    setAccessibleName("Выполнение сборки");
+    setRange(0, 100);
+    setTextVisible(false);
+    setStyleSheet("QProgressBar { max-height: 640px; min-height: 76px; }");
+    setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    frame.setInterval(25);
+    connect(&frame, &QTimer::timeout, this, [this] { update(); });
+    connect(this, &QProgressBar::valueChanged, this, [this] {
+        from = displayed;
+        startFold = folded;
+        changed = clock.isValid() ? clock.elapsed() : 0;
+        update();
+    });
+}
+
+void BuildProgress::start(bool motion)
+{
+    frame.stop();
+    clock.start();
+    displayed = from = folded = startFold = 0;
+    setValue(0);
+    if (motion)
+        frame.start();
+}
+
+void BuildProgress::stop()
+{
+    frame.stop();
+    update();
+}
+
+void BuildProgress::paintEvent(QPaintEvent *)
+{
+    QPainter p(this);
+    p.setRenderHint(QPainter::Antialiasing);
+    // Time only controls the rotation and interpolation between two confirmed
+    // milestones. A stalled compiler can never advance the progress indicator.
+    const qreal now = frame.isActive() ? clock.elapsed() : 0;
+    const qreal step = frame.isActive() ? ramp(0, 260, now - changed) : 1.;
+    constexpr int count = 18;
+    const auto fraction = qMax(0, value()) / 100.;
+    // Each block represents a whole segment. Keep uncompleted blocks aloft
+    // instead of freezing a partially folded block halfway down its arc.
+    displayed = from + (fraction - from) * step;
+    folded = startFold + (std::floor(fraction * count) - startFold) * step;
+    const QColor accent(ink.accent);
+    const qreal total = qMin(648., width() * .82);
+    const qreal slot = total / count;
+    const qreal left = (width() - total) * .5;
+    const qreal baseline = height() * .82;
+    const qreal lift = qMin(height() * .54, 100.);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor(ink.line));
+    p.drawRect(QRectF(left, baseline - 1, total, 2));
+    p.setBrush(accent);
+    p.drawRect(QRectF(left, baseline - 5, total * displayed, 10));
+    for (int i = 0; i < count; ++i) {
+        const qreal lock = ramp(0, 1., folded - i);
+        if (lock >= 1.)
+            continue;
+        const qreal phase = i * .45 + now * .0024;
+        const qreal rise = lift * (.73 + .24 * std::sin(phase));
+        const QPointF point(left + (i + .5) * slot, baseline - rise * (1. - lock));
+        const qreal distance = qBound(0., (i - folded) / count, 1.);
+        const auto color = blend(accent, QColor(ink.surface), distance * .6);
+        drawBlock(p, point, slot, phase, lock, color);
+    }
 }

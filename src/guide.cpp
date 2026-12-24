@@ -365,11 +365,11 @@ void aboutSarh(QWidget *parent, bool motion)
         s->start();
     });
     v->addLayout(head);
-    auto *tagline = label("Отчёты и документация в PDF");
+    auto *tagline = label("Отчёты Writer и документация кода");
     tagline->setFont(QFont("Source Serif 4", 18, QFont::DemiBold));
     v->addWidget(tagline);
-    auto *desc = label("Объединяет страницы Markdown, комментарии Doxygen и исходный код C++ в одном "
-                       "документе. Работает локально.");
+    auto *desc = label("Собирает редактируемый отчёт ODT, PDF и документацию Doxygen по проекту C++. "
+                       "Работает локально.");
     desc->setWordWrap(true);
     v->addWidget(desc);
     v->addSpacing(8);

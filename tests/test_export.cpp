@@ -1,5 +1,6 @@
 #include "diagnostics.h"
 #include "export.h"
+#include "motion.h"
 #include "style.h"
 
 #include <QScopeGuard>
@@ -23,9 +24,10 @@ bool canRender()
         && !QStandardPaths::findExecutable("pdftoppm").isEmpty();
 }
 
-void inspectExport(const QString &path, const std::function<void(QDialog &)> &test)
+void inspectExport(const QString &path, const std::function<void(QDialog &)> &test, bool writer = false)
 {
     Project project;
+    project.pdf.office = writer;
     project.pdf.cover = project.pdf.toc = project.pdf.index = false;
     project.pages = {{"Введение", "# Введение\n\nПервая страница", "one.md", {}},
                      {"Задачи", "# Задачи\n\nВторая страница", "two.md", {}}};
@@ -58,6 +60,48 @@ private slots:
         QApplication::setQuitOnLastWindowClosed(false);
         loadFonts();
         setTheme(Preferences{});
+    }
+
+    void motionTracksRealProgress()
+    {
+        BuildProgress progress;
+        progress.resize(640, 172);
+        progress.show();
+        progress.start(true);
+        progress.setValue(37);
+        QTest::qWait(320);
+        QCOMPARE(progress.value(), 37);
+        const auto moving = progress.grab().toImage();
+        QVERIFY(QTest::qWaitFor([&] { return progress.grab().toImage() != moving; }));
+        QCOMPARE(progress.value(), 37);
+        progress.start(false);
+        progress.setValue(37);
+        const auto still = progress.grab().toImage();
+        QTest::qWait(100);
+        QCOMPARE(progress.grab().toImage(), still);
+        progress.setValue(100);
+        QVERIFY(progress.grab().toImage() != still);
+    }
+
+    void missingWriter()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto path = qgetenv("PATH");
+        const auto restore = qScopeGuard([&] { qputenv("PATH", path); });
+        qputenv("PATH", directory.path().toUtf8());
+        const auto output = directory.filePath("report.pdf");
+        inspectExport(output, [](QDialog &dialog) {
+            auto *retry = action(dialog, "tools");
+            auto *log = dialog.findChild<QPlainTextEdit *>();
+            QVERIFY(retry && log);
+            QVERIFY(QTest::qWaitFor([&] { return retry->isVisible(); }));
+            QVERIFY(log->toPlainText().contains("libreoffice"));
+            QVERIFY(log->toPlainText().contains("python3"));
+            QVERIFY(!log->toPlainText().contains("doxygen"));
+            QVERIFY(!log->toPlainText().contains("xelatex"));
+        }, true);
+        QVERIFY(!QFile::exists(output));
     }
 
     void missingTools()

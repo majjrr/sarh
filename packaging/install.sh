@@ -13,10 +13,10 @@ show_packages() {
         ubuntu)
             local plugin=""
             if (( ${VERSION_ID%%.*} >= 26 )); then plugin=" qt6-svg-plugins"; fi
-            echo "sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-svg-dev$plugin qt6-translations-l10n qt6-wayland libarchive13t64 doxygen doxygen-latex texlive-xetex texlive-lang-cyrillic graphviz poppler-utils"
+            echo "sudo apt install build-essential cmake ninja-build qt6-base-dev qt6-svg-dev$plugin qt6-translations-l10n qt6-wayland libarchive13t64 doxygen doxygen-latex texlive-xetex texlive-lang-cyrillic graphviz poppler-utils python3 libreoffice-writer"
             ;;
         fedora)
-            echo "sudo dnf install gcc-c++ cmake ninja-build qt6-qtbase-devel qt6-qtsvg-devel qt6-qttranslations libarchive doxygen doxygen-latex texlive-xetex texlive-changepage texlive-collection-langcyrillic graphviz poppler-utils"
+            echo "sudo dnf install gcc-c++ cmake ninja-build qt6-qtbase-devel qt6-qtsvg-devel qt6-qttranslations libarchive doxygen doxygen-latex texlive-xetex texlive-changepage texlive-collection-langcyrillic graphviz poppler-utils python3 libreoffice-writer"
             ;;
         *)
             echo "См. docs/INSTALL.md. Нужны компилятор C++17, CMake, Ninja, Qt 6.4+ и модули для PDF."

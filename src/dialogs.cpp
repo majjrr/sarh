@@ -2,6 +2,9 @@
 #include "diagnostics.h"
 #include "storage.h"
 #include "editor.h"
+#include "publish.h"
+#include "export.h"
+#include "layouttools.h"
 #include <QtConcurrent>
 
 PdfOptions defaultPdf()
@@ -14,7 +17,7 @@ PdfOptions defaultPdf()
         if (obj.value(key).isBool())
             obj[key] = value.toBool();
         else if (obj.value(key).isDouble())
-            obj[key] = value.toInt();
+            obj[key] = value.toDouble();
         else if (obj.value(key).isString())
             obj[key] = value.toString();
     }
@@ -54,7 +57,7 @@ void installFonts(QWidget *parent)
             .arg(count)
             .arg(target));
 }
-QWidget *systemTab(const PdfOptions &options, QTabWidget *tabs)
+QWidget *systemTab(const Project &project, QTabWidget *tabs)
 {
     auto *tab = new QWidget;
     auto *layout = new QVBoxLayout(tab);
@@ -98,7 +101,7 @@ QWidget *systemTab(const PdfOptions &options, QTabWidget *tabs)
         check->setEnabled(false);
         copy->hide();
         result->setPlainText("Идёт проверка…");
-        watch->setFuture(QtConcurrent::run(checkDependencies, options.graphs, options.index));
+        watch->setFuture(QtConcurrent::run(projectDependencies, project));
     });
     QObject::connect(copy, &QPushButton::clicked, tab,
                      [=] { QApplication::clipboard()->setText(copy->property("command").toString()); });
@@ -370,15 +373,35 @@ QCheckBox *behaviorTab(QWidget *page, Preferences &ui)
 }
 } // namespace
 
-bool preferencesDialog(QWidget *parent, const Project &project, Preferences &prefs, int initialTab)
+bool preferencesDialog(QWidget *parent, const Project &project, Preferences &prefs, int initialTab,
+                       bool *wasReset)
 {
     auto ui = prefs;
     SettingsDialog d(parent, "preferences", "Настройки приложения · SARH", {840, 620});
     auto *look = d.tabPage("Вид");
     auto *numbers = behaviorTab(d.tabPage("Поведение"), ui);
     appearanceTab(look, ui, numbers);
-    d.tabs->addTab(systemTab(project.pdf, d.tabs), "Система");
+    d.tabs->addTab(systemTab(project, d.tabs), "Система");
     d.tabs->setCurrentIndex(initialTab);
+    auto *reset =
+        button("tools", "Сбросить настройки…", "Вернуть исходный вид, поведение и настройки новых проектов");
+    reset->setObjectName("resetPreferences");
+    d.actions->insertWidget(0, reset);
+    QObject::connect(reset, &QPushButton::clicked, &d, [&] {
+        if (QMessageBox::question(
+                &d, "Сброс настроек",
+                "Вернуть исходные темы, шрифты, размер окна и оформление новых проектов? При следующем "
+                "запуске появятся подсказки. Открытый проект, файлы и ваши шаблоны сохранятся.",
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+            return;
+        QSettings settings(configPath(), QSettings::IniFormat);
+        if (wasReset)
+            *wasReset = true;
+        settings.clear();
+        settings.sync();
+        ui = Preferences{};
+        d.accept();
+    });
     QObject::connect(d.apply, &QPushButton::clicked, &d, &QDialog::accept);
     if (!d.exec())
         return false;
@@ -391,168 +414,318 @@ bool projectDialog(QWidget *parent, Project &project, int initialTab)
 {
     auto p = project.pdf;
     auto root = project.root;
-    SettingsDialog d(parent, "projectSettings", "Параметры проекта · SARH", {740, 630});
-    auto *tabs = d.tabs;
-    auto tab = [&](QString title) {
-        auto *page = d.tabPage(title);
-        auto *form = new QFormLayout(page);
-        form->setContentsMargins(18, 18, 18, 18);
-        form->setHorizontalSpacing(16);
-        form->setVerticalSpacing(10);
-        form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
-        form->setRowWrapPolicy(QFormLayout::WrapLongRows);
-        return form;
-    };
-    auto field = [&](QFormLayout *form, QString text, QString &value, QString hint = "") {
-        auto *e = new QLineEdit(value);
-        e->setPlaceholderText(hint);
-        e->setClearButtonEnabled(true);
-        e->setAccessibleName(text);
-        QObject::connect(e, &QLineEdit::textChanged, &d, [&value](const QString &s) { value = s.trimmed(); });
-        form->addRow(text, e);
-        return e;
-    };
-    auto number = [&](QFormLayout *form, QString text, int &value, int low, int high, QString suffix = "") {
-        form->addRow(text, integerChoice(value, text, low, high, suffix));
-    };
-    auto box = [&](QFormLayout *form, QString text, bool &value) { form->addRow(toggle(value, text)); };
-    auto choices = [&](QFormLayout *form, QString text, QStringList choices, int index) {
-        auto *e = new QComboBox;
-        e->addItems(choices);
-        e->setCurrentIndex(index);
-        form->addRow(text, e);
-        return e;
-    };
-    auto font = [&](QFormLayout *form, QString text, QString &value) {
-        form->addRow(text, fontChoice(value, text));
-    };
-    auto note = [&](QFormLayout *form, QString text) {
-        auto *l = label(text, "muted");
-        l->setWordWrap(true);
-        l->setTextInteractionFlags(Qt::TextSelectableByMouse);
-        form->addRow(l);
-    };
-    auto path = [&](QFormLayout *form, QString text, QString &value, bool folder) {
-        auto *row = new QHBoxLayout;
-        auto *e = new QLineEdit(value);
-        e->setClearButtonEnabled(true);
-        e->setPlaceholderText(folder ? "Можно собрать только страницы Markdown" : "Не выбран");
-        auto *pick = button("open", "Выбрать", text);
-        row->addWidget(e);
-        row->addWidget(pick);
-        form->addRow(text, row);
-        QObject::connect(pick, &QPushButton::clicked, &d, [=, &d] {
-            QString file = folder
-                               ? QFileDialog::getExistingDirectory(&d, "Исходный код", e->text())
-                               : QFileDialog::getOpenFileName(&d, "Логотип", e->text(),
-                                                              "Изображения (*.png *.jpg *.jpeg *.ico *.svg)");
-            if (!file.isEmpty())
-                e->setText(file);
+    bool rememberStyle = false;
+    for (;;) {
+        SettingsDialog d(parent, "projectSettings", "Параметры проекта · SARH", {800, 690});
+        auto *tabs = d.tabs;
+        auto tab = [&](QString title) {
+            auto *page = d.tabPage(title);
+            auto *form = new QFormLayout(page);
+            form->setContentsMargins(18, 18, 18, 18);
+            form->setHorizontalSpacing(16);
+            form->setVerticalSpacing(10);
+            form->setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+            form->setRowWrapPolicy(QFormLayout::WrapLongRows);
+            return form;
+        };
+        auto field = [&](QFormLayout *form, QString text, QString &value, QString hint = "") {
+            auto *e = new QLineEdit(value);
+            e->setPlaceholderText(hint);
+            e->setClearButtonEnabled(true);
+            e->setAccessibleName(text);
+            QObject::connect(e, &QLineEdit::textChanged, &d,
+                             [&value](const QString &s) { value = s.trimmed(); });
+            form->addRow(text, e);
+            return e;
+        };
+        auto number = [&](QFormLayout *form, QString text, int &value, int low, int high,
+                          QString suffix = "") {
+            form->addRow(text, integerChoice(value, text, low, high, suffix));
+        };
+        auto box = [&](QFormLayout *form, QString text, bool &value) { form->addRow(toggle(value, text)); };
+        auto choices = [&](QFormLayout *form, QString text, QStringList choices, int index) {
+            auto *e = new QComboBox;
+            e->addItems(choices);
+            e->setCurrentIndex(index);
+            form->addRow(text, e);
+            return e;
+        };
+        auto font = [&](QFormLayout *form, QString text, QString &value) {
+            form->addRow(text, fontChoice(value, text));
+        };
+        auto note = [&](QFormLayout *form, QString text) {
+            auto *l = label(text, "muted");
+            l->setWordWrap(true);
+            l->setTextInteractionFlags(Qt::TextSelectableByMouse);
+            form->addRow(l);
+        };
+        auto path = [&](QFormLayout *form, QString text, QString &value, bool folder) {
+            auto *row = new QHBoxLayout;
+            auto *e = new QLineEdit(value);
+            e->setClearButtonEnabled(true);
+            e->setPlaceholderText(folder ? "Можно собрать только страницы Markdown" : "Не выбран");
+            auto *pick = button("open", "Выбрать", text);
+            row->addWidget(e);
+            row->addWidget(pick);
+            form->addRow(text, row);
+            QObject::connect(pick, &QPushButton::clicked, &d, [=, &d] {
+                QString file =
+                    folder ? QFileDialog::getExistingDirectory(&d, "Исходный код", e->text())
+                           : QFileDialog::getOpenFileName(&d, "Логотип", e->text(),
+                                                          "Изображения (*.png *.jpg *.jpeg *.ico *.svg)");
+                if (!file.isEmpty())
+                    e->setText(file);
+            });
+            QObject::connect(e, &QLineEdit::textChanged, &d,
+                             [&value](const QString &s) { value = s.trimmed(); });
+        };
+        auto *cover = tab("Титул");
+        auto *mode = choices(cover, "Результат",
+                             {"Единый PDF   ·   Markdown и Doxygen", "Отчёт ODT + PDF   ·   код отдельно"},
+                             int(p.office));
+        mode->setObjectName("outputMode");
+        QObject::connect(mode, &QComboBox::currentIndexChanged, &d, [&](int n) { p.office = n == 1; });
+        auto gear = [&](QFormLayout *form, QString text, QString name, int index) {
+            auto *b = gearButton(text, name);
+            form->addRow("", b);
+            QObject::connect(b, &QPushButton::clicked, &d,
+                             [&, index] { editTemplates(&d, p, index < 0 ? (p.office ? 0 : 2) : index); });
+        };
+        gear(cover, "Шаблон титульного листа", "coverGear", -1);
+        auto *title = field(cover, "Название / тема", p.title, "Введите название");
+        title->setObjectName("pdfTitle");
+        auto *variant = choices(cover, "Оформление", {"Лабораторная работа", "Документация приложения"},
+                                p.coverStyle == "lab" ? 0 : 1);
+        auto *report = field(cover, "Вид работы", p.report, "КУРСОВОЙ ПРОЕКТ");
+        auto *id = field(cover, "Номер работы", p.number);
+        id->setEnabled(p.coverStyle == "lab");
+        QObject::connect(variant, &QComboBox::currentIndexChanged, &d, [=, &p](int n) {
+            p.coverStyle = n ? "project" : "lab";
+            id->setEnabled(!n);
+            if (p.report == PdfOptions().report || p.report == "КУРСОВОЙ ПРОЕКТ")
+                report->setText(n ? "КУРСОВОЙ ПРОЕКТ" : PdfOptions().report);
         });
-        QObject::connect(e, &QLineEdit::textChanged, &d, [&value](const QString &s) { value = s.trimmed(); });
-    };
-    auto *cover = tab("Титул");
-    auto *title = field(cover, "Название / тема", p.title, "Введите название");
-    title->setObjectName("pdfTitle");
-    auto *variant = choices(cover, "Оформление", {"Лабораторная работа", "Документация приложения"},
-                            p.coverStyle == "lab" ? 0 : 1);
-    auto *report = field(cover, "Вид работы", p.report, "КУРСОВОЙ ПРОЕКТ");
-    auto *id = field(cover, "Номер работы", p.number);
-    id->setEnabled(p.coverStyle == "lab");
-    QObject::connect(variant, &QComboBox::currentIndexChanged, &d, [=, &p](int n) {
-        p.coverStyle = n ? "project" : "lab";
-        id->setEnabled(!n);
-        if (p.report == PdfOptions().report || p.report == "КУРСОВОЙ ПРОЕКТ")
-            report->setText(n ? "КУРСОВОЙ ПРОЕКТ" : PdfOptions().report);
-    });
-    field(cover, "Версия", p.version);
-    path(cover, "Логотип", p.logo, false);
-    field(cover, "Город", p.city);
-    number(cover, "Год", p.year, 1900, 2200);
-    box(cover, "Добавить титульный лист", p.cover);
-    note(cover, "Пустые поля не попадут в документ. Сведения об учебном заведении и авторе находятся на "
-                "вкладке «Автор».");
-    auto *author = tab("Автор");
-    field(author, "Ведомство", p.ministry);
-    auto *institution = new QPlainTextEdit(p.institution);
-    institution->setMaximumHeight(88);
-    institution->setPlaceholderText("Название организации. Enter добавляет строку.");
-    institution->setFrameShape(QFrame::Box);
-    institution->setStyleSheet("border:1px solid " + ink.line + ";");
-    author->addRow("Организация", institution);
-    QObject::connect(institution, &QPlainTextEdit::textChanged, &d,
-                     [&] { p.institution = institution->toPlainText(); });
-    field(author, "Отделение", p.department);
-    field(author, "Автор", p.author);
-    field(author, "Курс", p.course);
-    field(author, "Группа", p.group);
-    field(author, "Специальность", p.specialty);
-    field(author, "Проверил", p.reviewer);
-    auto *print = tab("PDF");
-    font(print, "Текст", p.serif);
-    font(print, "Без засечек", p.sans);
-    QStringList sizes{"10", "11", "12", "14"};
-    auto *size = choices(print, "Кегль текста, пт", sizes, sizes.indexOf(QString::number(p.bodySize)));
-    QObject::connect(size, &QComboBox::currentTextChanged, &d, [&](QString t) { p.bodySize = t.toInt(); });
-    number(print, "Поля А4", p.margin, 10, 40, " мм");
-    box(print, "Содержание со ссылками", p.toc);
-    number(print, "Глубина содержания", p.tocDepth, 0, 4);
-    box(print, "Колонтитулы", p.headers);
-    box(print, "Предметный указатель", p.index);
-    note(print, "Глубина 0 оставляет только главы. Для тела программы и примеров откройте «Код». Шрифты "
-                "Adobe уже входят в комплект.");
-    auto *fontRow = new QHBoxLayout;
-    auto *install = button("import", "Установить шрифты", "Копировать шрифты SARH в профиль Linux");
-    auto *fonts = button("book", "Источники и лицензии", "Инструкция по установке");
-    fontRow->addWidget(install);
-    fontRow->addWidget(fonts);
-    fontRow->addStretch();
-    print->addRow(fontRow);
-    QObject::connect(install, &QPushButton::clicked, &d, [&] { installFonts(&d); });
-    QObject::connect(fonts, &QPushButton::clicked, &d, [&] { manual(&d, "docs/FONTS.md"); });
-    auto *code = tab("Код");
-    path(code, "Папка исходников", root, true);
-    font(code, "Моноширинный шрифт", p.mono);
-    number(code, "Кегль кода", p.codeSize, 6, 18, " пт");
-    QStringList styles{"color", "gray", "mono"};
-    auto *colors = choices(code, "Подсветка PDF", {"Цветная", "Оттенки серого", "Чёрный текст"},
-                           styles.indexOf(p.codeStyle));
-    QObject::connect(colors, &QComboBox::currentIndexChanged, &d, [&](int n) { p.codeStyle = styles[n]; });
-    box(code, "Документация кода через Doxygen", p.api);
-    box(code, "Добавить листинги исходников", p.listings);
-    box(code, "Включить элементы без комментариев", p.extractAll);
-    box(code, "Включить закрытые члены классов", p.extractPrivate);
-    box(code, "Графы связей классов и файлов (Graphviz)", p.graphs);
-    note(code,
-         "Папку можно заменить без изменения страниц. Сборку запускайте только для доверенных проектов.");
-    tabs->setCurrentIndex(initialTab);
-    auto *remember = new QCheckBox("Запомнить оформление для новых проектов");
-    remember->setToolTip("Включая сведения об авторе, без названия, версии, номера и папки кода");
-    d.actions->insertWidget(0, remember);
-    QObject::connect(d.apply, &QPushButton::clicked, &d, [&] {
-        if (p.title.isEmpty()) {
-            tabs->setCurrentIndex(0);
-            title->setFocus();
-            return;
+        field(cover, "Дисциплина", p.discipline);
+        field(cover, "Вариант", p.variant);
+        field(cover, "Дата выполнения", p.workDate, "ДД.ММ.ГГГГ");
+        field(cover, "Версия", p.version);
+        path(cover, "Логотип", p.logo, false);
+        field(cover, "Город", p.city);
+        number(cover, "Год", p.year, 1900, 2200);
+        box(cover, "Добавить титульный лист", p.cover);
+        note(cover, "Пустые поля не попадут в документ. Сведения об учебном заведении и авторе находятся на "
+                    "вкладке «Автор».");
+        auto *author = tab("Автор");
+        field(author, "Ведомство", p.ministry);
+        auto *institution = new QPlainTextEdit(p.institution);
+        institution->setMaximumHeight(88);
+        institution->setPlaceholderText("Название организации. Enter добавляет строку.");
+        institution->setFrameShape(QFrame::Box);
+        institution->setStyleSheet("border:1px solid " + ink.line + ";");
+        author->addRow("Организация", institution);
+        QObject::connect(institution, &QPlainTextEdit::textChanged, &d,
+                         [&] { p.institution = institution->toPlainText(); });
+        field(author, "Отделение", p.department);
+        field(author, "Автор", p.author);
+        field(author, "Курс", p.course);
+        field(author, "Группа", p.group);
+        field(author, "Специальность", p.specialty);
+        field(author, "Проверил", p.reviewer);
+        gear(author, "Расположение полей на титуле", "authorGear", -1);
+        auto *print = tab("PDF");
+        font(print, "Текст", p.serif);
+        font(print, "Без засечек", p.sans);
+        QStringList sizes{"10", "11", "12", "13", "14"};
+        auto *size = choices(print, "Кегль текста, пт", sizes, sizes.indexOf(QString::number(p.bodySize)));
+        QObject::connect(size, &QComboBox::currentTextChanged, &d,
+                         [&](QString t) { p.bodySize = t.toInt(); });
+        auto *single = integerChoice(p.margin, "Поля А4", 10, 40, " мм");
+        print->addRow("Общие поля XeLaTeX", single);
+        auto *custom = toggle(p.customLayout, "Свои поля и интервалы для XeLaTeX", "customLayout");
+        print->addRow(custom);
+        auto *margins = new QGridLayout;
+        int pos = 0;
+        for (auto item : QList<QPair<QString, int *>>{{"Слева", &p.leftMm},
+                                                      {"Справа", &p.rightMm},
+                                                      {"Сверху", &p.topMm},
+                                                      {"Снизу", &p.bottomMm}}) {
+            margins->addWidget(label(item.first), pos / 2, (pos % 2) * 2);
+            margins->addWidget(integerChoice(*item.second, item.first, 5, 60, " мм"), pos / 2,
+                               (pos % 2) * 2 + 1);
+            ++pos;
         }
-        if (!root.isEmpty())
-            root = QFileInfo(root).absoluteFilePath();
-        if (!p.logo.isEmpty())
-            p.logo = QFileInfo(p.logo).absoluteFilePath();
-        if (remember->isChecked()) {
-            auto defaults = pdfJson(p);
-            for (auto key : {"title", "number", "version", "year"})
-                defaults.remove(key);
-            QSettings s(configPath(), QSettings::IniFormat);
-            s.beginGroup("pdf");
-            for (auto it = defaults.constBegin(); it != defaults.constEnd(); ++it)
-                s.setValue(it.key(), it.value().toVariant());
+        print->addRow("Поля листа A4", margins);
+        number(print, "Межстрочный интервал", p.linePercent, 90, 250, " %");
+        auto *indent = new QDoubleSpinBox;
+        indent->setRange(0, 40);
+        indent->setDecimals(1);
+        indent->setSingleStep(0.5);
+        indent->setSuffix(" мм");
+        indent->setValue(p.indentMm);
+        QObject::connect(indent, &QDoubleSpinBox::valueChanged, &d, [&](double v) { p.indentMm = v; });
+        print->addRow("Красная строка", indent);
+        single->setDisabled(p.customLayout);
+        QObject::connect(custom, &QCheckBox::toggled, single, &QWidget::setDisabled);
+        note(print, "Writer всегда использует четыре отдельных поля, интервал и красную строку. В "
+                    "документации XeLaTeX кегль 13 пт округляется до 12 пт.");
+        gear(print, "Преамбула XeLaTeX", "pdfGear", 3);
+        box(print, "Содержание со ссылками", p.toc);
+        number(print, "Глубина содержания", p.tocDepth, 0, 4);
+        box(print, "Колонтитулы", p.headers);
+        box(print, "Предметный указатель", p.index);
+        note(print, "Глубина 0 оставляет только главы. Для тела программы и примеров откройте «Код». Шрифты "
+                    "Adobe уже входят в комплект.");
+        auto *fontRow = new QHBoxLayout;
+        auto *install = button("import", "Установить шрифты", "Копировать шрифты SARH в профиль Linux");
+        auto *fonts = button("book", "Источники и лицензии", "Инструкция по установке");
+        fontRow->addWidget(install);
+        fontRow->addWidget(fonts);
+        fontRow->addStretch();
+        print->addRow(fontRow);
+        QObject::connect(install, &QPushButton::clicked, &d, [&] { installFonts(&d); });
+        QObject::connect(fonts, &QPushButton::clicked, &d, [&] { manual(&d, "docs/FONTS.md"); });
+        auto *code = tab("Код");
+        path(code, "Папка исходников", root, true);
+        font(code, "Моноширинный шрифт", p.mono);
+        number(code, "Кегль кода", p.codeSize, 6, 18, " пт");
+        QStringList styles{"color", "gray", "mono"};
+        auto *colors = choices(code, "Подсветка PDF", {"Цветная", "Оттенки серого", "Чёрный текст"},
+                               styles.indexOf(p.codeStyle));
+        QObject::connect(colors, &QComboBox::currentIndexChanged, &d,
+                         [&](int n) { p.codeStyle = styles[n]; });
+        box(code, "Документация кода через Doxygen", p.api);
+        box(code, "Добавить листинги исходников", p.listings);
+        box(code, "Дополнять номера строк нулями (00001, 00002)", p.paddedNumbers);
+        box(code, "Включить элементы без комментариев", p.extractAll);
+        box(code, "Включить закрытые члены классов", p.extractPrivate);
+        box(code, "Графы связей классов и файлов (Graphviz)", p.graphs);
+        note(code,
+             "Папку можно заменить без изменения страниц. Сборку запускайте только для доверенных проектов.");
+        gear(code, "Стиль документации XeLaTeX", "codeGear", 3);
+        auto *cmake = button("code", "Фрагмент CMake…", "Скопировать цель для сборки документации");
+        cmake->setObjectName("cmake");
+        code->addRow("", cmake);
+        QObject::connect(cmake, &QPushButton::clicked, &d, [&] { cmakeDialog(&d); });
+        auto *writer = tab("Writer");
+        auto *useWriter = new QCheckBox("Собирать редактируемый ODT и его PDF");
+        useWriter->setObjectName("useWriter");
+        useWriter->setChecked(p.office);
+        writer->addRow(useWriter);
+        QObject::connect(mode, &QComboBox::currentIndexChanged, &d,
+                         [=](int n) { useWriter->setChecked(n == 1); });
+        QObject::connect(useWriter, &QCheckBox::toggled, &d,
+                         [=](bool on) { mode->setCurrentIndex(int(on)); });
+        note(writer, "В отчёт войдут выбранные страницы. Если на вкладке «Код» указана папка и включён "
+                     "Doxygen, SARH создаст рядом отдельный PDF с README.md и документацией к исходникам.");
+        writer->addRow(line());
+        auto *presetRow = new QHBoxLayout;
+        auto *lab = button("doc", "Лабораторная", "13 пт, 110 %, поля по 20 мм");
+        auto *course = button("book", "Курсовая", "14 пт, 150 %, поля 30 / 15 / 20 / 20 мм");
+        lab->setObjectName("labPreset");
+        course->setObjectName("coursePreset");
+        for (auto *b : {lab, course}) {
+            b->setProperty("role", "outline");
+            presetRow->addWidget(b);
+            QObject::connect(b, &QPushButton::clicked, &d, [&, b] {
+                applyPreset(p, b == course);
+                d.done(2);
+            });
         }
-        d.accept();
-    });
-    if (!d.exec())
-        return false;
-    project.root = root;
-    project.pdf = p;
-    return true;
+        writer->addRow("Профили ЕПК", presetRow);
+        note(writer,
+             "Профиль заменит настройки листа, вид работы, шрифты и стили Writer. Лабораторная — 13 пт и 110 "
+             "%. Курсовая — 14 пт и 150 %. Вкладка «PDF» позволяет изменить каждое значение.");
+        auto *tpl = new QLineEdit(p.officeTemplate);
+        tpl->setObjectName("writerTemplate");
+        tpl->setPlaceholderText("Встроенные стили SARH");
+        tpl->setClearButtonEnabled(true);
+        auto *browse = button("open", "Выбрать", "Применить стили из документа Writer");
+        auto *choose = new QHBoxLayout;
+        choose->addWidget(tpl, 1);
+        choose->addWidget(browse);
+        writer->addRow("Шаблон OTT / ODT", choose);
+        QObject::connect(tpl, &QLineEdit::textChanged, &d,
+                         [&](const QString &value) { p.officeTemplate = value.trimmed(); });
+        QObject::connect(browse, &QPushButton::clicked, &d, [&] {
+            const auto f = QFileDialog::getOpenFileName(&d, "Шаблон Writer", p.officeTemplate,
+                                                        "Документы Writer (*.ott *.odt *.OTT *.ODT)");
+            if (!f.isEmpty()) {
+                tpl->setText(f);
+                useWriter->setChecked(true);
+            }
+        });
+        note(writer,
+             "Из файла берутся стили. Текст, заполненный титул и примеры из него не копируются. Для переноса "
+             "текста выберите «Открыть → Импорт». Размеры и поля из проекта имеют приоритет.");
+        gear(writer, "Стили абзацев и титул Writer", "writerGear", 1);
+        writer->addRow(line());
+        auto *buttons = new QHBoxLayout;
+        auto *save = button("save", "Экспорт JSON", "Выгрузить настройки без ФИО и локальных путей");
+        auto *load = button("import", "Импорт JSON", "Загрузить сохранённое оформление");
+        buttons->addWidget(load);
+        buttons->addWidget(save);
+        writer->addRow("Свой профиль", buttons);
+        note(writer, "Для другого колледжа выберите его шаблон, укажите стили, настройте титул и поля. "
+                     "Профиль хранит оформление обоих режимов. Передавайте файл OTT отдельно. Проверьте "
+                     "текст собственных шаблонов перед отправкой.");
+        QObject::connect(load, &QPushButton::clicked, &d, [&] {
+            if (importStyle(&d, p))
+                d.done(2);
+        });
+        QObject::connect(save, &QPushButton::clicked, &d, [&] { exportStyle(&d, p); });
+        tabs->setCurrentIndex(initialTab);
+        auto *remember = new QCheckBox("Запомнить оформление для новых проектов");
+        remember->setChecked(rememberStyle);
+        remember->setToolTip("Включая сведения об авторе, без названия, версии, номера и папки кода");
+        d.actions->insertWidget(0, remember);
+        auto *proof = button("eye", "Пробный PDF", "Проверить вёрстку с текущими полями без сохранения");
+        proof->setObjectName("projectProof");
+        d.actions->insertWidget(2, proof);
+        QObject::connect(proof, &QPushButton::clicked, &d, [&] {
+            Project draft = project;
+            draft.pdf = p;
+            draft.root = root;
+            previewPdf(&d, draft);
+        });
+        QObject::connect(d.apply, &QPushButton::clicked, &d, [&] {
+            if (p.title.isEmpty()) {
+                tabs->setCurrentIndex(0);
+                title->setFocus();
+                return;
+            }
+            if (!root.isEmpty())
+                root = QFileInfo(root).absoluteFilePath();
+            if (!p.logo.isEmpty())
+                p.logo = QFileInfo(p.logo).absoluteFilePath();
+            if (!p.officeTemplate.isEmpty())
+                p.officeTemplate = QFileInfo(p.officeTemplate).absoluteFilePath();
+            if (p.office && !p.officeTemplate.isEmpty() && !QFileInfo(p.officeTemplate).isFile()) {
+                tabs->setCurrentIndex(4);
+                QMessageBox::warning(&d, "Шаблон Writer",
+                                     "Файл не найден. Выберите другой шаблон или очистите поле.");
+                return;
+            }
+            if (remember->isChecked()) {
+                auto defaults = pdfJson(p);
+                for (auto key : {"title", "number", "version", "year", "variant", "workDate"})
+                    defaults.remove(key);
+                QSettings s(configPath(), QSettings::IniFormat);
+                s.beginGroup("pdf");
+                for (auto it = defaults.constBegin(); it != defaults.constEnd(); ++it)
+                    s.setValue(it.key(), it.value().toVariant());
+            }
+            d.accept();
+        });
+        int result = d.exec();
+        if (result == 2) {
+            rememberStyle = remember->isChecked();
+            initialTab = 4;
+            continue;
+        }
+        if (!result)
+            return false;
+        project.root = root;
+        project.pdf = p;
+        return true;
+    }
 }

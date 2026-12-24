@@ -1,6 +1,6 @@
 #include "export.h"
-#include "builder.h"
-#include "diagnostics.h"
+#include "motion.h"
+#include "publish.h"
 #include "storage.h"
 #include "style.h"
 
@@ -13,15 +13,32 @@ struct Outcome {
     bool saved = false;
     QString message;
     QString command;
-    int pages = 0;
+    int pages = 0, apiPages = 0;
+    bool partial = false;
 };
+
+int pageCount(const QString &info, const QString &path)
+{
+    QProcess probe;
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert("LC_ALL", "C");
+    probe.setProcessEnvironment(env);
+    probe.start(info, {path}, QIODevice::ReadOnly);
+    if (probe.waitForFinished(5000) && probe.exitStatus() == QProcess::NormalExit && !probe.exitCode()) {
+        const QRegularExpression pages(R"(^Pages:\s*(\d+))", QRegularExpression::MultilineOption);
+        return pages.match(QString::fromUtf8(probe.readAllStandardOutput())).captured(1).toInt();
+    }
+    probe.kill();
+    probe.waitForFinished(500);
+    return 0;
+}
 
 // Run probes as well as the actual build away from the GUI thread. Missing
 // preview tools are reported separately and never prevent creation of the PDF.
 Outcome runExport(const Project &project, const QString &path, const QString &fonts,
                   std::atomic_bool &stop, const Log &log)
 {
-    const auto tools = checkDependencies(project.pdf.graphs, project.pdf.index);
+    const auto tools = projectDependencies(project);
     if (stop)
         return {false, "Сборка отменена.", {}};
     QStringList missing;
@@ -31,31 +48,58 @@ Outcome runExport(const Project &project, const QString &path, const QString &fo
     if (!missing.isEmpty())
         return {false, "Для сборки нужны компоненты\n" + missing.join('\n'), installCommand(tools)};
 
-    const auto result = buildPdf(project, path, fonts, stop, log);
+    const bool api = separateApi(project);
+    bool reportSaved = false;
+    const auto result = buildDocuments(project, path, fonts, stop, [&](int value, const QString &line) {
+        if (api && value >= 50)
+            reportSaved = true;
+        log(value, line);
+    });
     if (!result.ok)
-        return {false, result.message, {}};
+        return {false, result.message, {}, 0, 0, reportSaved};
 
     const auto info = QStandardPaths::findExecutable("pdfinfo");
     if (info.isEmpty() || QStandardPaths::findExecutable("pdftoppm").isEmpty()) {
         Dependency poppler{"Просмотр PDF", {}, false, false, {"poppler-utils"}};
         return {true, "PDF сохранён. Для просмотра в SARH установите poppler-utils.", installCommand(poppler)};
     }
+    const auto pages = pageCount(info, path);
+    const auto apiPages = api && !stop ? pageCount(info, apiPath(path)) : 0;
+    if (!pages || (api && !apiPages))
+        return {true, "PDF сохранён. Не удалось определить число страниц через pdfinfo.", {}, pages, apiPages};
+    return {true, {}, {}, pages, apiPages};
+}
 
-    QProcess probe;
-    auto env = QProcessEnvironment::systemEnvironment();
-    env.insert("LC_ALL", "C");
-    probe.setProcessEnvironment(env);
-    probe.start(info, {path}, QIODevice::ReadOnly);
-    if (probe.waitForFinished(5000) && probe.exitStatus() == QProcess::NormalExit && !probe.exitCode()) {
-        const QRegularExpression pages(R"(^Pages:\s*(\d+))", QRegularExpression::MultilineOption);
-        const int count = pages.match(QString::fromUtf8(probe.readAllStandardOutput())).captured(1).toInt();
-        if (count > 0)
-            return {true, {}, {}, count};
-    } else {
-        probe.kill();
-        probe.waitForFinished(500);
+// In a two-document job each generator owns half of the progress scale.
+// Use the step signalled by the generator, not the elapsed time or log text.
+QString stageName(int value, bool writer)
+{
+    if (value == 0)
+        return "Проверка компонентов";
+    if (value >= 100)
+        return "Подготовка просмотра";
+    if (writer) {
+        if (value >= 94)
+            return "Сохранение ODT и PDF";
+        if (value >= 64)
+            return "LibreOffice Writer · вёрстка PDF";
+        if (value >= 50)
+            return "Документ ODT сформирован";
+        return value >= 24 ? "Подготовка стилей Writer" : "Чтение страниц и рисунков";
     }
-    return {true, "PDF сохранён. Не удалось определить число страниц через pdfinfo.", {}};
+    if (value >= 96)
+        return "Сохранение PDF";
+    if (value >= 36) {
+        // XeLaTeX reports 37, 54, 71 and 88. In a combined job the
+        // conversion to half the scale may round an odd value down by one.
+        const int pass = 1 + (value - 36) / 17;
+        if ((value - 36) % 17 >= 5 && value < 88)
+            return "MakeIndex · предметный указатель";
+        return QString("XeLaTeX · проход %1").arg(pass);
+    }
+    if (value >= 28)
+        return "Вёрстка титула и глав";
+    return value >= 14 ? "Doxygen · разбор исходников" : "Подготовка исходных файлов";
 }
 
 class PdfViewer final : public QWidget {
@@ -237,17 +281,27 @@ public:
 class ExportDialog final : public QDialog {
     const Project project;
     const QString path;
+    const bool draft;
     std::atomic_bool stop{false};
     QFutureWatcher<Outcome> watcher;
     bool busy = false, closeWhenDone = false;
     QStackedWidget *content = new QStackedWidget;
     QPlainTextEdit *log = new QPlainTextEdit;
-    QProgressBar *progress = new QProgressBar;
+    BuildProgress *progress = new BuildProgress;
+    QWidget *panel = new QWidget;
+    QLabel *stage = label("");
+    QLabel *elapsed = label("", "muted");
+    QLabel *fileName = label("", "muted");
+    QTimer ticker;
+    QElapsedTimer clock;
+    QComboBox *documents = new QComboBox;
+    Preferences prefs;
     QLabel *title = label("", "heading");
     QLabel *badge = label("");
     QLabel *percent = label("", "muted");
     QPushButton *toggle = button("list", "Журнал", "Показать журнал сборки или вернуться к PDF");
     QPushButton *copy = button("copy", "Скопировать команду", "Скопировать команду установки");
+    QPushButton *odt = button("file", "Открыть ODT", "Редактировать отчёт в текстовом процессоре");
     QPushButton *folder = button("open", "Открыть папку", "Открыть папку с готовым документом");
     QPushButton *retry = button("tools", "Повторить", "Снова проверить компоненты и собрать PDF");
     QPushButton *cancel = button("close", "Остановить", "Остановить сборку PDF");
@@ -259,25 +313,44 @@ class ExportDialog final : public QDialog {
         badge->setPixmap(icon(glyph, color).pixmap(22, 22));
     }
 
+    void updateTime() {
+        const auto seconds = clock.elapsed() / 1000;
+        QString part;
+        if (separateApi(project))
+            part = progress->value() < 50 ? "Отчёт · 1 из 2" : "Документация кода · 2 из 2";
+        else
+            part = project.pdf.office ? "Отчёт Writer" : "Документация PDF";
+        elapsed->setText(part + QString("     Прошло %1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QChar('0')));
+    }
+
     void report(int value, const QString &message) {
         if (!busy)
             return;
         log->appendPlainText(QTime::currentTime().toString("HH:mm:ss  ") + message);
-        progress->setValue(qMax(value, progress->value()));
-        percent->setText(QString::number(progress->value()) + " %");
+        value = qMax(value, progress->value());
+        progress->setValue(value);
+        percent->setText(QString::number(value) + " %");
+        const bool pair = separateApi(project);
+        const bool writer = project.pdf.office && (!pair || value < 50);
+        const int phase = pair ? (writer ? value : value - 50) * 2 : value;
+        stage->setText(pair && value == 50 ? "Подготовка исходных файлов" : stageName(phase, writer));
+        progress->setAccessibleDescription(stage->text());
+        updateTime();
     }
 
     void start() {
         busy = true;
         stop = false;
-        status("Сборка PDF", "tools", ink.accent);
+        status(project.pdf.office ? "Сборка отчёта" : "Сборка PDF", "tools", ink.accent);
         command.clear();
-        for (auto *b : {copy, folder, done, retry, toggle})
+        for (auto *b : {copy, folder, odt, done, retry, toggle})
             b->hide();
         cancel->setEnabled(true);
         cancel->show();
-        progress->show();
-        progress->setValue(0);
+        progress->start(prefs.motion);
+        panel->show();
+        clock.start();
+        ticker.start();
         percent->show();
         log->clear();
         report(0, "Проверка компонентов · " + systemName());
@@ -296,18 +369,21 @@ class ExportDialog final : public QDialog {
             return;
         }
         const auto result = watcher.result();
-        progress->hide();
-        percent->hide();
+        ticker.stop();
         cancel->hide();
-        done->show();
-        folder->setVisible(result.saved);
+        folder->setVisible(!draft && (result.saved || result.partial));
+        odt->setVisible(!draft && project.pdf.office && (result.saved || result.partial));
         retry->setVisible(!result.saved);
-        if (result.saved)
-            status("PDF сохранён", "check", ink.accent);
-        else if (stop)
+        if (result.saved) {
+            status(draft ? "Пробный PDF" : project.pdf.office ? "Документы сохранены" : "PDF сохранён", "check", ink.accent);
+            stage->setText("Готово");
+        } else if (result.partial) {
+            status("Отчёт сохранён, код не собран", "close", ink.warning);
+        } else if (stop) {
             status("Сборка остановлена", "close", ink.muted);
-        else
+        } else {
             status("Не удалось создать PDF", "close", ink.error);
+        }
         if (!result.message.isEmpty())
             log->appendPlainText("\n" + result.message);
         command = result.command;
@@ -316,12 +392,34 @@ class ExportDialog final : public QDialog {
             copy->setText("Скопировать команду");
             copy->show();
         }
+        // Keep the last fold visible while Poppler renders the first page.
         if (result.pages > 0) {
             content->addWidget(new PdfViewer(path, result.pages));
+            if (result.apiPages > 0)
+                content->addWidget(new PdfViewer(apiPath(path), result.apiPages));
+        }
+        if (result.saved && prefs.motion)
+            QTimer::singleShot(290, this, &ExportDialog::showResult);
+        else
+            showResult();
+    }
+
+    void showResult() {
+        progress->stop();
+        panel->hide();
+        percent->hide();
+        if (content->count() > 1) {
             content->setCurrentIndex(1);
             toggle->show();
+            documents->setVisible(content->count() > 2);
         }
+        done->show();
         done->setFocus();
+    }
+
+    void showFile(const QString &file) {
+        fileName->setText("·  " + fontMetrics().elidedText(QFileInfo(file).fileName(), Qt::ElideMiddle, 310));
+        fileName->setToolTip(file);
     }
 
     void requestStop() {
@@ -344,7 +442,12 @@ class ExportDialog final : public QDialog {
                                                           path + ".log", "Журналы (*.log *.txt)");
         if (file.isEmpty())
             return;
-        if (QFileInfo(file) == QFileInfo(path)) {
+        const QFileInfo target(file);
+        const auto conflicts = [&](const QString &result) {
+            return target.absoluteFilePath() == result || (target.exists() && target == QFileInfo(result));
+        };
+        if (conflicts(path) || (project.pdf.office && conflicts(officePath(path))) ||
+            (separateApi(project) && conflicts(apiPath(path)))) {
             QMessageBox::warning(this, "Журнал", "Выберите для журнала отдельный файл.");
             return;
         }
@@ -355,9 +458,11 @@ class ExportDialog final : public QDialog {
     }
 
 public:
-    ExportDialog(QWidget *parent, const Project &doc, const QString &file)
-        : QDialog(parent), project(doc), path(QFileInfo(file).absoluteFilePath()) {
-        setWindowTitle("Экспорт PDF · SARH");
+    ExportDialog(QWidget *parent, const Project &doc, const QString &file, bool preview = false)
+        : QDialog(parent), project(doc), path(QFileInfo(file).absoluteFilePath()), draft(preview) {
+        setWindowTitle(draft ? "Пробный PDF · удалится при закрытии" : "Экспорт PDF · SARH");
+        setObjectName("exportDialog");
+        prefs.read();
         setWindowFlag(Qt::WindowMaximizeButtonHint);
         resize(QSize(840, 720).boundedTo(screen()->availableSize() - QSize(48, 96)));
         auto *layout = new QVBoxLayout(this);
@@ -368,19 +473,36 @@ public:
         head->setSpacing(8);
         head->addWidget(badge);
         head->addWidget(title);
-        auto *fileName = label("·  " + fontMetrics().elidedText(QFileInfo(path).fileName(),
-                                                              Qt::ElideMiddle, 310), "muted");
         fileName->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        fileName->setToolTip(path);
+        showFile(path);
         head->addWidget(fileName, 1);
         head->addWidget(percent);
+        documents->setObjectName("pdfSelection");
+        documents->setAccessibleName("Документ для просмотра");
+        documents->addItems({"Отчёт", "Код · Doxygen"});
+        documents->hide();
+        head->addWidget(documents);
         head->addWidget(toggle);
         toggle->setCheckable(true);
         layout->addLayout(head);
-        progress->setTextVisible(false);
-        progress->setFixedHeight(4);
-        layout->addWidget(progress);
         layout->addWidget(line());
+
+        auto *upper = new QVBoxLayout(panel);
+        upper->setContentsMargins(0, 0, 0, 0);
+        upper->setSpacing(6);
+        upper->addWidget(progress, 1);
+        stage->setObjectName("buildStage");
+        stage->setFont(QFont(font().family(), font().pointSize() + 4, QFont::DemiBold));
+        stage->setAlignment(Qt::AlignCenter);
+        elapsed->setAlignment(Qt::AlignCenter);
+        upper->addWidget(stage);
+        upper->addWidget(elapsed);
+        upper->addSpacing(14);
+        upper->addWidget(line());
+        layout->addWidget(panel, 1);
+
+        ticker.setInterval(500);
+        connect(&ticker, &QTimer::timeout, this, &ExportDialog::updateTime);
         log->setReadOnly(true);
         log->setAccessibleName("Журнал сборки");
         log->setFont(QFont("Source Code Pro", qMax(9, font().pointSize() - 1)));
@@ -394,16 +516,26 @@ public:
         auto *save = button("save", "Сохранить журнал", "Сохранить текст журнала в файл");
         foot->addWidget(save);
         foot->addStretch();
-        for (auto *b : {copy, folder, retry, cancel, done})
+        odt->setObjectName("openOdt");
+        for (auto *b : {copy, folder, odt, retry, cancel, done})
             foot->addWidget(b);
         layout->addLayout(foot);
 
         connect(&watcher, &QFutureWatcher<Outcome>::finished, this, &ExportDialog::completed);
         connect(toggle, &QPushButton::toggled, this, [this](bool showLog) {
-            content->setCurrentIndex(showLog ? 0 : 1);
+            content->setCurrentIndex(showLog ? 0 : 1 + documents->currentIndex());
+            documents->setEnabled(!showLog);
             toggle->setText(showLog ? "К PDF" : "Журнал");
             toggle->setAccessibleName(toggle->text());
             toggle->setIcon(icon(showLog ? "eye" : "list"));
+        });
+        connect(documents, &QComboBox::currentIndexChanged, this, [this](int index) {
+            content->setCurrentIndex(1 + index);
+            showFile(index == 0 ? path : apiPath(path));
+        });
+        connect(odt, &QPushButton::clicked, this, [this] {
+            if (!QDesktopServices::openUrl(QUrl::fromLocalFile(officePath(path))))
+                QMessageBox::information(this, "Документ Writer", officePath(path));
         });
         connect(folder, &QPushButton::clicked, this, [this] {
             const auto directory = QFileInfo(path).absolutePath();
@@ -432,5 +564,26 @@ public:
 void exportPdf(QWidget *parent, const Project &project, const QString &path)
 {
     ExportDialog dialog(parent, project, path);
+    dialog.exec();
+}
+
+
+void previewPdf(QWidget *parent, Project project)
+{
+    if (project.pdf.office)
+        project.pdf.api = false;
+    if (customTeX(project) && QMessageBox::question(parent,"Пользовательские шаблоны TeX","Для просмотра нужно выполнить изменённый код XeLaTeX. Доверяете шаблонам?",QMessageBox::Yes|QMessageBox::Cancel,QMessageBox::Cancel)!=QMessageBox::Yes)
+        return;
+    if (QStandardPaths::findExecutable("pdfinfo").isEmpty() || QStandardPaths::findExecutable("pdftoppm").isEmpty()) {
+        Dependency poppler{"Просмотр PDF", {}, false, false, {"poppler-utils"}};
+        QMessageBox::warning(parent,"Пробный PDF","Для просмотра нужен пакет poppler-utils.\n"+installCommand(poppler));
+        return;
+    }
+    QTemporaryDir directory;
+    if (!directory.isValid()) {
+        QMessageBox::warning(parent,"Пробный PDF",directory.errorString());
+        return;
+    }
+    ExportDialog dialog(parent,project,directory.filePath("просмотр.pdf"),true);
     dialog.exec();
 }

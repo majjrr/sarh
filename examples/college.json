@@ -1,0 +1,26 @@
+{
+    "format": "sarh/style/1",
+    "options": {
+        "office": true,
+        "customLayout": true,
+        "cover": true,
+        "toc": true,
+        "headers": true,
+        "coverStyle": "lab",
+        "report": "ОТЧЁТ ПО ПРАКТИЧЕСКОЙ РАБОТЕ",
+        "institution": "Учебный колледж",
+        "serif": "Source Serif 4",
+        "mono": "Source Code Pro",
+        "bodySize": 14,
+        "codeSize": 11,
+        "linePercent": 125,
+        "leftMm": 25,
+        "rightMm": 15,
+        "topMm": 20,
+        "bottomMm": 20,
+        "indentMm": 12.5,
+        "officeStyles": {
+            "coverLines": "{{institution}}\n{{department}}\n\n\n{{discipline}}\n\n# {{report}}\n\n# {{title}}\n\n\nАвтор | {{author}}\nГруппа | {{group}}\nРуководитель | {{reviewer}}\n\n\n{{city}} {{year}} г."
+        }
+    }
+}

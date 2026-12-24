@@ -69,6 +69,13 @@ static const QMap<QString, StringField> strings = {{"title", &PdfOptions::title}
                                                    {"sans", &PdfOptions::sans},
                                                    {"mono", &PdfOptions::mono},
                                                    {"coverStyle", &PdfOptions::coverStyle},
+                                                   {"discipline", &PdfOptions::discipline},
+                                                   {"workDate", &PdfOptions::workDate},
+                                                   {"variant", &PdfOptions::variant},
+                                                   {"officeTemplate", &PdfOptions::officeTemplate},
+                                                   {"officeStyles", &PdfOptions::officeStyles},
+                                                   {"coverTex", &PdfOptions::coverTex},
+                                                   {"preambleTex", &PdfOptions::preambleTex},
                                                    {"codeStyle", &PdfOptions::codeStyle}};
 static const QMap<QString, BoolField> flags = {{"cover", &PdfOptions::cover},
                                                {"toc", &PdfOptions::toc},
@@ -78,6 +85,9 @@ static const QMap<QString, BoolField> flags = {{"cover", &PdfOptions::cover},
                                                {"listings", &PdfOptions::listings},
                                                {"extractAll", &PdfOptions::extractAll},
                                                {"extractPrivate", &PdfOptions::extractPrivate},
+                                               {"office", &PdfOptions::office},
+                                               {"customLayout", &PdfOptions::customLayout},
+                                               {"paddedNumbers", &PdfOptions::paddedNumbers},
                                                {"graphs", &PdfOptions::graphs}};
 QString relative(const QDir &dir, const QString &path)
 {
@@ -100,11 +110,10 @@ QString readFile(const QString &path, QByteArray &data)
 } // namespace
 QJsonObject pdfJson(const PdfOptions &p)
 {
-    QJsonObject obj{{"year", p.year},
-                    {"bodySize", p.bodySize},
-                    {"codeSize", p.codeSize},
-                    {"margin", p.margin},
-                    {"tocDepth", p.tocDepth}};
+    QJsonObject obj{{"year", p.year},         {"bodySize", p.bodySize}, {"codeSize", p.codeSize},
+                    {"margin", p.margin},     {"leftMm", p.leftMm},     {"rightMm", p.rightMm},
+                    {"topMm", p.topMm},       {"bottomMm", p.bottomMm}, {"linePercent", p.linePercent},
+                    {"indentMm", p.indentMm}, {"tocDepth", p.tocDepth}};
     for (auto i = strings.begin(); i != strings.end(); ++i)
         obj[i.key()] = p.*i.value();
     for (auto i = flags.begin(); i != flags.end(); ++i)
@@ -120,10 +129,16 @@ PdfOptions readPdf(const QJsonObject &obj)
         p.*i.value() = obj[i.key()].toBool(p.*i.value());
     p.year = qBound(1900, obj["year"].toInt(p.year), 2200);
     int body = obj["bodySize"].toInt();
-    if (QList<int>{10, 11, 12, 14}.contains(body))
+    if (QList<int>{10, 11, 12, 13, 14}.contains(body))
         p.bodySize = body;
     p.codeSize = qBound(6, obj["codeSize"].toInt(p.codeSize), 18);
     p.margin = qBound(10, obj["margin"].toInt(p.margin), 40);
+    p.leftMm = qBound(5, obj["leftMm"].toInt(p.leftMm), 60);
+    p.rightMm = qBound(5, obj["rightMm"].toInt(p.rightMm), 60);
+    p.topMm = qBound(5, obj["topMm"].toInt(p.topMm), 60);
+    p.bottomMm = qBound(5, obj["bottomMm"].toInt(p.bottomMm), 60);
+    p.linePercent = qBound(90, obj["linePercent"].toInt(p.linePercent), 250);
+    p.indentMm = qBound(0., obj["indentMm"].toDouble(p.indentMm), 40.);
     p.tocDepth = qBound(0, obj["tocDepth"].toInt(p.tocDepth), 4);
     if (p.coverStyle != "project")
         p.coverStyle = "lab";
@@ -142,6 +157,7 @@ QString saveProject(const Project &p, const QString &path)
                                  {"baseDir", relative(dir, s.baseDir)},
                                  {"enabled", s.enabled}});
     auto pdf = pdfJson(p.pdf);
+    pdf["officeTemplate"] = relative(dir, p.pdf.officeTemplate);
     pdf["logo"] = relative(dir, p.pdf.logo);
     auto bytes = QJsonDocument(QJsonObject{{"format", "sarh/1"},
                                            {"root", relative(dir, p.root)},
@@ -171,6 +187,7 @@ QString loadProject(Project &out, const QString &path)
     QDir dir = QFileInfo(path).absoluteDir();
     p.root = absolute(dir, o["root"].toString());
     p.pdf = readPdf(o["pdf"].toObject());
+    p.pdf.officeTemplate = absolute(dir, p.pdf.officeTemplate);
     p.pdf.logo = absolute(dir, p.pdf.logo);
     for (const auto item : o["pages"].toArray()) {
         auto page = item.toObject();

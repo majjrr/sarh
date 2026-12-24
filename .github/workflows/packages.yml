@@ -40,11 +40,11 @@ jobs:
         if: matrix.generator == 'DEB'
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends git ca-certificates build-essential cmake ninja-build qt6-base-dev qt6-svg-dev qt6-translations-l10n qt6-qpa-plugins libarchive13t64 doxygen doxygen-latex texlive-xetex texlive-lang-cyrillic graphviz poppler-utils desktop-file-utils zip
+          apt-get install -y --no-install-recommends git ca-certificates build-essential cmake ninja-build qt6-base-dev qt6-svg-dev qt6-translations-l10n qt6-qpa-plugins libarchive13t64 doxygen doxygen-latex texlive-xetex texlive-lang-cyrillic graphviz poppler-utils python3 libreoffice-writer desktop-file-utils zip
       - name: Fedora dependencies
         if: matrix.generator == 'RPM'
         run: |
-          dnf -y install git gcc-c++ cmake ninja-build qt6-qtbase-devel qt6-qtsvg-devel qt6-qttranslations libarchive doxygen doxygen-latex texlive-xetex texlive-changepage texlive-collection-langcyrillic graphviz poppler-utils desktop-file-utils rpm-build zip
+          dnf -y install git gcc-c++ cmake ninja-build qt6-qtbase-devel qt6-qtsvg-devel qt6-qttranslations libarchive doxygen doxygen-latex texlive-xetex texlive-changepage texlive-collection-langcyrillic graphviz poppler-utils python3 libreoffice-writer desktop-file-utils rpm-build zip
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -68,8 +68,14 @@ jobs:
           /usr/bin/sarh --check
           /usr/bin/sarh --build /tmp/example.pdf /usr/share/sarh/examples/calculator
           pdfinfo /tmp/example.pdf
+          /usr/bin/sarh --check --writer
+          /usr/bin/sarh --writer --no-api --build /tmp/writer.pdf /usr/share/sarh/examples/calculator
+          test -s /tmp/writer.odt
+          pdfinfo /tmp/writer.pdf
           if [ "${{ matrix.generator }}" = DEB ]; then
             cp /tmp/example.pdf dist/SARH-example.pdf
+            cp /tmp/writer.odt dist/SARH-example.odt
+            (cd dist && sha256sum SARH-example.odt > SARH-example.odt.sha256)
             (cd dist && sha256sum SARH-example.pdf > SARH-example.pdf.sha256)
           fi
           (cd /usr/share/sarh/assets/fonts && sha256sum -c SHA256SUMS)
@@ -83,6 +89,7 @@ jobs:
             dist/*.rpm
             dist/*.run
             dist/*.pdf
+            dist/*.odt
             dist/*.sha256
 
   ubuntu-compatibility:
@@ -104,6 +111,10 @@ jobs:
           /usr/bin/sarh --check
           /usr/bin/sarh --build /tmp/example.pdf /usr/share/sarh/examples/calculator
           pdfinfo /tmp/example.pdf
+          /usr/bin/sarh --check --writer
+          /usr/bin/sarh --writer --no-api --build /tmp/writer.pdf /usr/share/sarh/examples/calculator
+          test -s /tmp/writer.odt
+          pdfinfo /tmp/writer.pdf
 
   release:
     if: >-

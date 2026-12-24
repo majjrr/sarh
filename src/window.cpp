@@ -8,6 +8,9 @@
 #include "templates.h"
 #include "tour.h"
 #include "zipimport.h"
+#include "publish.h"
+#include "odtimport.h"
+#include "layouttools.h"
 
 namespace
 {
@@ -155,8 +158,12 @@ Window::Window(const QString &initial)
     shortcut(QKeySequence("Ctrl+1"), [this] { navigation->click(); });
     shortcut(QKeySequence("Ctrl+,"), [this] { preferences(); });
     shortcut(QKeySequence("Ctrl+Alt+P"), [this] { settings(0); });
+    shortcut(QKeySequence("Ctrl+Shift+P"), [this] { previewPdf(this, project); });
     shortcut(QKeySequence("F7"), [this] { review(); });
     shortcut(QKeySequence("F1"), [this] { manual(this); });
+    shortcut(QKeySequence("Ctrl+Shift+E"), [this] { exclude(); });
+    shortcut(QKeySequence("Ctrl+Shift+Delete"), [this] { remove(); });
+    shortcut(QKeySequence("Ctrl+Shift+T"), [this] { findChild<QPushButton *>("writeText")->click(); });
     shortcut(QKeySequence("F2"), [this] { rename(); });
     shortcut(QKeySequence("Alt+Up"), [this] { shift(-1); });
     shortcut(QKeySequence("Alt+Down"), [this] { shift(1); });
@@ -207,7 +214,9 @@ void Window::topBar(QVBoxLayout *v)
     tool(r, "preferences", "gear", "", "Настройки приложения · Ctrl+,", [this] { preferences(); });
     tool(r, "settings", "settings", "Проект", "Титул, PDF и код · Ctrl+Alt+P", [this] { settings(0); });
     r->addSpacing(4);
-    tool(r, "build", "pdf", "Собрать PDF", "Собрать отчёт · Ctrl+Enter", [this] { build(); }, true);
+    auto *buildButton = new BuildButton;
+    r->addWidget(buildButton);
+    connect(buildButton, &QPushButton::clicked, this, &Window::build);
 }
 void Window::sidebar()
 {
@@ -220,9 +229,10 @@ void Window::sidebar()
     auto *header = strip(v, "side", 14, 47);
     header->addWidget(label("Страницы", "heading"));
     header->addStretch();
-    tool(header, "import", "import", "", "Импортировать MD или ZIP", [this] {
-        import(QFileDialog::getOpenFileNames(this, "Страницы Markdown или ZIP", project.root,
-                                             "Страницы и архивы (*.md *.markdown *.MD *.zip *.ZIP)"));
+    tool(header, "import", "import", "", "Импортировать MD, ZIP или текст ODT", [this] {
+        import(QFileDialog::getOpenFileNames(
+            this, "Страницы Markdown, ZIP или текст Writer", project.root,
+            "Страницы и архивы (*.md *.markdown *.MD *.zip *.ZIP *.odt *.ODT)"));
     });
     tool(header, "add", "plus", "", "Добавить страницу · Ctrl+N", [this] { add(); });
     v->addWidget(line());
@@ -252,20 +262,68 @@ void Window::sidebar()
                 select(target);
                 dirty();
             });
+    auto *quick = new QWidget(pages->viewport());
+    quick->setObjectName("quickActions");
+    quick->setAttribute(Qt::WA_StyledBackground);
+    auto *actions = new QHBoxLayout(quick);
+    actions->setContentsMargins(2, 0, 2, 0);
+    actions->setSpacing(1);
+    auto action = [&](const QString &id, const QString &key, const QString &title, void (Window::*fn)()) {
+        auto *b = tool(actions, id, key, "", title, [this, quick, fn] {
+            auto idx = pages->indexAt(quick->geometry().center());
+            quick->hide();
+            if (!idx.isValid())
+                return;
+            pages->setCurrentRow(idx.row());
+            (this->*fn)();
+        });
+        b->setFocusPolicy(Qt::NoFocus);
+        return b;
+    };
+    action("quickRename", "edit", "Переименовать · F2", &Window::rename);
+    auto *eye = action("quickExclude", "eye", "Исключить из PDF · Ctrl+Shift+E", &Window::exclude);
+    action("quickDelete", "trash", "Удалить из проекта · Ctrl+Shift+Del", &Window::remove);
+    quick->hide();
+    connect(pages, &QAbstractItemView::entered, quick, [this, quick, eye](const QModelIndex &idx) {
+        auto r = pages->visualRect(idx);
+        if (!idx.isValid() || pages->viewport()->width() < 220 ||
+            QApplication::mouseButtons() != Qt::NoButton) {
+            quick->hide();
+            return;
+        }
+        quick->setStyleSheet("QWidget#quickActions{background:" + ink.surface + ";border:1px solid " +
+                             ink.line + ";border-radius:5px;}");
+        quick->adjustSize();
+        quick->move(r.right() - quick->width() - 7, r.center().y() - quick->height() / 2);
+        eye->setToolTip(idx.data(Qt::UserRole).toBool() ? "Исключить из PDF · Ctrl+Shift+E"
+                                                        : "Вернуть в PDF · Ctrl+Shift+E");
+        quick->show();
+    });
+    connect(pages, &QAbstractItemView::viewportEntered, quick, &QWidget::hide);
+    connect(pages->verticalScrollBar(), &QScrollBar::valueChanged, quick, &QWidget::hide);
+    connect(pages->model(), &QAbstractItemModel::modelAboutToBeReset, quick, &QWidget::hide);
+    pages->viewport()->installEventFilter(this);
     auto *items = strip(v, "pageTools", 8);
     pageTools = items->parentWidget();
     items->addStretch();
     tool(items, "up", "up", "", "Поднять · Alt+↑", [this] { shift(-1); });
     tool(items, "down", "down", "", "Опустить · Alt+↓", [this] { shift(1); });
     tool(items, "rename", "edit", "", "Переименовать · F2", [this] { rename(); });
-    tool(items, "exclude", "eye", "", "Исключить из PDF или вернуть", [this] { exclude(); });
-    tool(items, "delete", "trash", "", "Удалить страницу", [this] { remove(); });
+    tool(items, "exclude", "eye", "", "Исключить из PDF или вернуть · Ctrl+Shift+E", [this] { exclude(); });
+    tool(items, "delete", "trash", "", "Удалить страницу · Ctrl+Shift+Del", [this] { remove(); });
     items->addStretch();
     v->addWidget(line());
     auto *bottom = strip(v, "side", 8, 53);
     auto *presets = tool(bottom, "templates", "book", "Шаблоны страниц", "Выбрать структуру отчёта",
                          [this] { templates(); });
     presets->setProperty("role", "outline");
+}
+bool Window::eventFilter(QObject *watched, QEvent *event)
+{
+    if (watched == pages->viewport() && (event->type() == QEvent::Leave || event->type() == QEvent::Resize ||
+                                         event->type() == QEvent::MouseButtonPress))
+        pages->viewport()->findChild<QWidget *>("quickActions")->hide();
+    return QMainWindow::eventFilter(watched, event);
 }
 void Window::workArea()
 {
@@ -282,6 +340,16 @@ void Window::workArea()
     file = label("", "heading");
     file->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
     r->addWidget(file, 1);
+    tool(r, "writeText", "edit", "Текст", "Редактировать без разметки · Ctrl+Shift+T", [this] {
+        QString output;
+        if (row < 0 || !writePage(this, project.pages[row], project.pdf, output))
+            return;
+        auto cursor = editor->textCursor();
+        cursor.select(QTextCursor::Document);
+        cursor.insertText(output);
+        editor->moveCursor(QTextCursor::Start);
+        editor->setFocus();
+    });
     tool(r, "search", "search", "", "Найти на странице · Ctrl+F", [this] { toggleFind(); });
     view = tool(r, "preview", "doc", "Просмотр", "Показать или скрыть лист · Ctrl+Shift+V", [this] {
         prefs.preview = view->isChecked();
@@ -359,8 +427,11 @@ void Window::workArea()
     split->addWidget(paper);
     auto *right = column(paper);
     auto *tools = strip(right, "bar", 12, 47);
-    tools->addWidget(label("Предпросмотр", "heading"));
-    tools->addStretch();
+    auto *previewLabel = label("Предпросмотр", "heading");
+    previewLabel->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+    tools->addWidget(previewLabel, 1);
+    tool(tools, "proof", "pdf", "", "Пробный PDF без сохранения · Ctrl+Shift+P",
+         [this] { previewPdf(this, project); });
     auto scale = [this](int n) {
         prefs.zoom = qBound(70, prefs.zoom + n, 180);
         render();
@@ -421,7 +492,8 @@ void Window::status(QVBoxLayout *v)
     r->setContentsMargins(12, 1, 12, 1);
     tool(r, "system", "tools", "Система", "Проверить компоненты и получить команды установки",
          [this] { preferences(2); });
-    tool(r, "review", "check", "Проверка", "Проверить страницы перед сборкой · F7", [this] { review(); });
+    tool(r, "review", "check", "Проверка", "Найти недостающие рисунки, битые ссылки и ошибки разметки · F7",
+         [this] { review(); });
     separator(r);
     saved = label("", "muted");
     r->addWidget(saved);
@@ -443,6 +515,7 @@ void Window::status(QVBoxLayout *v)
 void Window::apply()
 {
     static_cast<ProjectButton *>(bookName)->setMotion(prefs.motion);
+    findChild<BuildButton *>()->setMotion(prefs.motion);
     credit->setStyleSheet(QString("QPushButton {color:%1; font-size:%2pt; padding: 1px 3px;} "
                                   "QPushButton:hover {color:%3; text-decoration:underline;}")
                               .arg(ink.muted)
@@ -476,6 +549,7 @@ void Window::select(int n)
     refreshing = true;
     row = n;
     pageTools->setEnabled(n >= 0);
+    findChild<QPushButton *>("writeText")->setEnabled(n >= 0);
     format->setEnabled(n >= 0);
     editor->setReadOnly(n < 0);
     if (n < 0) {
@@ -494,7 +568,8 @@ void Window::select(int n)
         auto *toggle = findChild<QPushButton *>("exclude");
         toggle->setCheckable(true);
         toggle->setChecked(!p.enabled);
-        toggle->setToolTip(p.enabled ? "Исключить из PDF" : "Вернуть в PDF");
+        toggle->setToolTip((p.enabled ? QString("Исключить из PDF") : QString("Вернуть в PDF")) +
+                           " · Ctrl+Shift+E");
     }
     refreshing = false;
     info();
@@ -546,6 +621,12 @@ void Window::updateTitle()
 {
     auto title = project.pdf.title;
     setWindowTitle((modified ? "* " : "") + title + " — SARH");
+    auto *buildButton = findChild<BuildButton *>();
+    buildButton->setText(project.pdf.office ? "Собрать отчёт" : "Собрать PDF");
+    buildButton->setToolTip((separateApi(project) ? QString("ODT, PDF и отдельная документация кода")
+                             : project.pdf.office ? QString("ODT и PDF")
+                                                  : QString("Единый PDF")) +
+                            " · Ctrl+Enter");
     bookName->setText(title);
     bookName->setAccessibleName("Титульный лист. " + title);
     const QString full = "Белопольский Степан Сергеевич   ·   @madgek";
@@ -571,18 +652,25 @@ bool Window::settings(int tab)
 }
 void Window::preferences(int tab)
 {
-    if (!preferencesDialog(this, project, prefs, tab))
+    bool reset = false;
+    if (!preferencesDialog(this, project, prefs, tab, &reset))
         return;
     refreshing = true;
     setTheme(prefs);
+    if (reset) {
+        showNormal();
+        resize(QSize(1320, 800).boundedTo(screen()->availableSize() - QSize(30, 80)));
+        panel->show();
+        split->setSizes({276, 544, 516});
+    }
     apply();
     refreshing = false;
     updateTitle();
     render();
 }
-bool Window::review(bool beforeExport)
+void Window::review()
 {
-    const auto result = reviewDialog(this, project, beforeExport);
+    const auto result = reviewDialog(this, project);
     if (result.page >= 0) {
         pages->setCurrentRow(result.page);
         auto block = editor->document()->findBlockByNumber(result.line - 1);
@@ -596,7 +684,6 @@ bool Window::review(bool beforeExport)
     } else if (result.tab >= 0) {
         settings(result.tab);
     }
-    return result.proceed;
 }
 void Window::add()
 {
@@ -699,6 +786,12 @@ void Window::templates()
         auto pagesToAdd = templatePages(n);
         menu.addAction(names[n] + "  ·  " + QString::number(pagesToAdd.size()), this, [this, pagesToAdd, n] {
             if (attachPages(pagesToAdd) && n != 3) {
+                if (n == 4 || n == 5) {
+                    applyPreset(project.pdf, n == 5);
+                    updateTitle();
+                    render();
+                    return;
+                }
                 project.pdf.coverStyle = n ? "project" : "lab";
                 if (project.pdf.report == "КУРСОВОЙ ПРОЕКТ" || project.pdf.report == PdfOptions().report)
                     project.pdf.report = n ? "КУРСОВОЙ ПРОЕКТ" : PdfOptions().report;
@@ -801,7 +894,13 @@ void Window::import(const QStringList &paths)
     QStringList md;
     QString err;
     for (const QString &f : paths) {
-        if (f.endsWith(".zip", Qt::CaseInsensitive)) {
+        if (f.endsWith(".odt", Qt::CaseInsensitive)) {
+            err = importOdt(added, f);
+            if (!err.isEmpty()) {
+                warn(err);
+                return;
+            }
+        } else if (f.endsWith(".zip", Qt::CaseInsensitive)) {
             QApplication::setOverrideCursor(Qt::WaitCursor);
             auto files = importZip(f, &err);
             QApplication::restoreOverrideCursor();
@@ -817,6 +916,15 @@ void Window::import(const QStringList &paths)
     if (!err.isEmpty())
         warn(err);
     else if (attachPages(added)) {
+        if (paths.size() == 1 && paths.first().endsWith(".odt", Qt::CaseInsensitive)) {
+            if (!project.pdf.office)
+                applyPreset(project.pdf, false);
+            project.pdf.cover = false;
+            project.pdf.toc = false;
+            project.pdf.title = QFileInfo(paths.first()).completeBaseName();
+            updateTitle();
+            render();
+        }
         for (const auto &item : std::as_const(added)) {
             QString logo = QDir(item.baseDir).absoluteFilePath("../pic/logo.png");
             if (project.pdf.logo.isEmpty() && QFile::exists(logo)) {
@@ -839,6 +947,20 @@ void Window::openMenu()
         if (!f.isEmpty())
             openPath(f);
     });
+    menu.addAction(icon("book"), "Новый отчёт Writer…", this, [this] {
+        if (!confirm())
+            return;
+        Project next;
+        next.pdf = defaultPdf();
+        applyPreset(next.pdf, false);
+        next.pages = templatePages(4);
+        if (!projectDialog(this, next, 4))
+            return;
+        project = next;
+        path.clear();
+        modified = true;
+        refresh();
+    });
     menu.addAction("Новый проект", this, [this] {
         if (!confirm())
             return;
@@ -851,7 +973,50 @@ void Window::openMenu()
     });
     menu.addAction("Открыть пример C++", this, [this] { openPath(dataPath("examples/calculator")); });
     menu.addSeparator();
-    menu.addAction("Импорт MD / ZIP…", this, [this] { findChild<QPushButton *>("import")->click(); });
+    menu.addAction("Импорт MD / ZIP / текста ODT…", this,
+                   [this] { findChild<QPushButton *>("import")->click(); });
+    menu.addAction("Вставить листинги из файлов…", this, [this] {
+        if (row < 0) {
+            warn("Сначала выберите страницу для листинга.");
+            return;
+        }
+        auto list = QFileDialog::getOpenFileNames(
+            this, "Листинги для текущей страницы", project.root,
+            "Исходники (*.cpp *.cc *.c *.h *.hpp *.qml *.ui *.qrc *.txt *.cmake *.py *.sh);;Все файлы (*)");
+        if (list.isEmpty())
+            return;
+        QString insert;
+        int n = 0;
+        QRegularExpression listing(R"((?:^|\n)Листинг\s+(\d+)\s*—)");
+        for (const auto &page : std::as_const(project.pages)) {
+            auto it = listing.globalMatch(page.markdown);
+            while (it.hasNext())
+                n = qMax(n, it.next().captured(1).toInt());
+        }
+        for (auto file : list) {
+            QFile f(file);
+            if (!f.open(QIODevice::ReadOnly) || f.size() > 1024 * 1024 || insert.size() > 4000000) {
+                warn("Выберите текстовые файлы до 1 МБ каждый и до 4 МБ за один раз.");
+                return;
+            }
+            auto bytes = f.readAll();
+            auto code = QString::fromUtf8(bytes);
+            if (bytes.contains(char(0)) || code.toUtf8() != bytes || code.contains("```")) {
+                warn("Для листинга нужен текст UTF-8 без тройных обратных кавычек.");
+                return;
+            }
+            auto ext = QFileInfo(file).suffix().toLower();
+            if (ext == "h" || ext == "hpp" || ext == "cc")
+                ext = "cpp";
+            if (QFileInfo(file).fileName() == "CMakeLists.txt")
+                ext = "cmake";
+            insert +=
+                QString("\n\nЛистинг %1 — %2\n\n```%3\n").arg(++n).arg(QFileInfo(file).fileName(), ext) +
+                code + (code.endsWith('\n') ? "" : "\n") + "```\n\n";
+        }
+        editor->insertPlainText(insert);
+    });
+    menu.addAction("Шаблон CMake…", this, [this] { cmakeDialog(this); });
     menu.addAction("Выгрузить страницы в MD…", this, [this] {
         auto dir = QFileDialog::getExistingDirectory(this, "Пустая папка для страниц Markdown");
         if (dir.isEmpty())
@@ -871,6 +1036,17 @@ bool Window::openPath(const QString &name)
     if (!file.exists()) {
         warn("Не найден файл или каталог\n" + name);
         return false;
+    }
+    if (name.endsWith(".ott", Qt::CaseInsensitive)) {
+        Project draft = project;
+        draft.pdf.officeTemplate = file.absoluteFilePath();
+        draft.pdf.office = true;
+        if (!projectDialog(this, draft, 4))
+            return false;
+        project = draft;
+        dirty();
+        render();
+        return true;
     }
     if (!file.isDir() && !name.endsWith(".sarh", Qt::CaseInsensitive)) {
         import({file.absoluteFilePath()});
@@ -932,7 +1108,12 @@ void Window::build()
                 QMessageBox::Yes)
             return;
     }
-    if (!review(true))
+    if (customTeX(project) &&
+        QMessageBox::question(
+            this, "Пользовательские шаблоны TeX",
+            "Этот проект выполняет изменённый код XeLaTeX. Его можно проверить в параметрах проекта через "
+            "шестерёнку. Доверяете шаблонам и хотите начать сборку?",
+            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
         return;
     auto name = project.pdf.title;
     name.replace('/', '-');
@@ -940,13 +1121,27 @@ void Window::build()
     if (!QDir(dir).exists())
         dir = QDir::homePath();
     QSettings s(configPath(), QSettings::IniFormat);
-    auto dest = withSuffix(
-        QFileDialog::getSaveFileName(this, "Сохранить PDF",
-                                     QDir(s.value("window/export", dir).toString()).filePath(name + ".pdf"),
-                                     "Документ PDF (*.pdf)"),
-        ".pdf");
+    auto dest = withSuffix(QFileDialog::getSaveFileName(
+                               this, project.pdf.office ? "Сохранить PDF и одноимённый ODT" : "Сохранить PDF",
+                               QDir(s.value("window/export", dir).toString()).filePath(name + ".pdf"),
+                               "Документ PDF (*.pdf)"),
+                           ".pdf");
     if (dest.isEmpty())
         return;
+    if (project.pdf.office) {
+        QStringList outputs{officePath(dest)}, existing;
+        if (separateApi(project))
+            outputs << apiPath(dest);
+        for (const auto &out : outputs)
+            if (QFileInfo::exists(out))
+                existing << out;
+        if (!existing.isEmpty() &&
+            QMessageBox::question(this, "Дополнительные файлы",
+                                  "Сборка также заменит следующие файлы. Продолжить?\n" + existing.join('\n'),
+                                  QMessageBox::Yes | QMessageBox::Cancel,
+                                  QMessageBox::Cancel) != QMessageBox::Yes)
+            return;
+    }
     s.setValue("window/export", QFileInfo(dest).absolutePath());
     exportPdf(this, project, dest);
 }
@@ -1059,10 +1254,11 @@ void Window::dropEvent(QDropEvent *e)
     if (files.isEmpty())
         return;
     if (files.size() == 1 &&
-        (QFileInfo(files.first()).isDir() || files.first().endsWith(".sarh", Qt::CaseInsensitive)))
+        (QFileInfo(files.first()).isDir() || files.first().endsWith(".ott", Qt::CaseInsensitive) ||
+         files.first().endsWith(".sarh", Qt::CaseInsensitive)))
         openPath(files.first());
     else
         import(files.filter(
-            QRegularExpression(R"(\.(md|markdown|zip)$)", QRegularExpression::CaseInsensitiveOption)));
+            QRegularExpression(R"(\.(md|markdown|zip|odt)$)", QRegularExpression::CaseInsensitiveOption)));
     e->acceptProposedAction();
 }

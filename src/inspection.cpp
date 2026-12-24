@@ -57,6 +57,8 @@ Inspection inspectPages(const Project &project)
     if (project.pdf.cover && !project.pdf.logo.isEmpty() &&
         (!QFileInfo(project.pdf.logo).isFile() || !QImageReader(project.pdf.logo).canRead()))
         add(-1, 0, "Логотип недоступен. Выберите другой файл на вкладке «Титул».", 0);
+    if (project.pdf.office && !project.pdf.officeTemplate.isEmpty() && !QFileInfo(project.pdf.officeTemplate).isFile())
+        add(-1,0,"Шаблон не найден. Укажите файл или выберите встроенные стили на вкладке «Writer».",4);
     const bool code = project.pdf.api && !project.root.isEmpty();
     if (code && (!QFileInfo(project.root).isDir() || !QDir(project.root).isReadable()))
         add(-1, 0, "Папка исходников недоступна. Проверьте путь на вкладке «Код».", 3);
@@ -88,7 +90,9 @@ Inspection inspectPages(const Project &project)
         }
         names.insert(p.fileName);
     }
-    if (!result.pages && !code)
+    if (!result.pages && project.pdf.office)
+        add(-1,0,"Добавьте в отчёт Writer хотя бы одну страницу.",4);
+    else if (!result.pages && !code)
         add(-1, 0, "Включите хотя бы одну страницу или укажите папку с исходниками.", 3);
 
     // Check only chapter references. Standalone @ref can also name C++ symbols,

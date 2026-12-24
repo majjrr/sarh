@@ -1,4 +1,5 @@
 #include "zipimport.h"
+#include "odtimport.h"
 #include <QDataStream>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -90,6 +91,80 @@ private slots:
         auto again = importZip(input, nullptr);
         QCOMPARE(again.size(), 3);
         QVERIFY(again[0] != paths[0]);
+    }
+
+    void writerSections()
+    {
+        if (QStandardPaths::findExecutable("python3").isEmpty())
+            QSKIP("ODT test fixture needs Python 3");
+        const auto odt = temp.filePath("report.odt");
+        const auto archive = [&](const QByteArray &content) {
+            QProcess proc;
+            proc.start("python3", {"-I", "-c",
+                                   "import sys, zipfile\n"
+                                   "with zipfile.ZipFile(sys.argv[1], 'w') as z:\n"
+                                   "    z.writestr('mimetype', 'application/vnd.oasis.opendocument.text')\n"
+                                   "    z.writestr('content.xml', sys.stdin.buffer.read())\n"
+                                   "    z.writestr('Pictures/my image.png', b'picture')\n",
+                                   odt});
+            proc.write(content);
+            proc.closeWriteChannel();
+            return proc.waitForFinished(10000) && proc.exitCode() == 0;
+        };
+        QByteArray xml = "<office:document-content\n"
+                         "xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\"\n"
+                         "xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\"\n"
+                         "xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\"\n"
+                         "xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\"\n"
+                         "xmlns:table=\"urn:oasis:names:tc:opendocument:xmlns:table:1.0\"\n"
+                         "xmlns:xlink=\"http://www.w3.org/1999/xlink\">\n"
+                         "<office:automatic-styles>\n"
+                         "  <style:style style:name=\"P1\" style:master-page-name=\"First_20_Page\"/>\n"
+                         "  <style:style style:name=\"P2\" style:parent-style-name=\"Оформление_20_кода\"/>\n"
+                         "</office:automatic-styles>\n"
+                         "<office:body><office:text>\n"
+                         "<text:p text:style-name=\"P1\">Отчёт</text:p>\n"
+                         "<text:h text:outline-level=\"2\">Введение</text:h>\n"
+                         "<office:annotation><text:p>Hidden</text:p></office:annotation>\n"
+                         "<text:p><draw:image xlink:href=\"Pictures/my%20image.png\"/></text:p>\n"
+                         "<text:p><draw:image xlink:href=\"Pictures/%2e%2e/private.png\"/></text:p>\n"
+                         "<text:p><draw:image xlink:href=\"file:///private.png\"/></text:p>\n"
+                         "<text:p>![test](/not-an-image.png)</text:p>\n"
+                         "<text:h text:outline-level=\"3\">Данные</text:h>\n"
+                         "<table:table><table:table-row>\n"
+                         "<table:table-cell><text:p>A</text:p></table:table-cell>\n"
+                         "<table:table-cell><text:p>B</text:p></table:table-cell>\n"
+                         "</table:table-row></table:table>\n"
+                         "<text:h text:outline-level=\"2\">Пример</text:h>\n"
+                         "<text:p text:style-name=\"P2\">int main() {</text:p>\n"
+                         "<text:p text:style-name=\"P2\"><text:s text:c=\"2\"/>return 0;</text:p>\n"
+                         "<text:p text:style-name=\"P2\">}</text:p>\n"
+                         "</office:text></office:body></office:document-content>\n";
+        QVERIFY(archive(xml));
+        QList<Page> pages;
+        auto error = importOdt(pages, odt);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(pages.size(), 3);
+        QCOMPARE(pages[0].fileName, "report.cover.md");
+        QCOMPARE(pages[1].title, "Введение");
+        const auto &text = pages[1].markdown;
+        QVERIFY(text.contains("## Данные") && text.contains("| A | B |"));
+        QVERIFY(!text.contains("Hidden") && !text.contains("private") && !text.contains("![test]"));
+        QVERIFY(text.contains("![](Pictures/my%20image.png)"));
+        QVERIFY(QFileInfo(QDir(pages[1].baseDir).filePath("Pictures/my image.png")).isFile());
+        QVERIFY(pages[2].markdown.contains("```\nint main() {\n  return 0;\n}\n```"));
+
+        // An ordinary introduction, even with the same title, is not a cover.
+        QVERIFY(archive(xml.replace("First_20_Page", "Standard")));
+        QList<Page> ordinary;
+        QVERIFY(importOdt(ordinary, odt).isEmpty());
+        QCOMPARE(ordinary[0].fileName, "report.md");
+
+        const auto before = importedDirs();
+        QVERIFY(archive("<!DOCTYPE doc [<!ENTITY x 'test'>]><doc>&x;</doc>"));
+        QVERIFY(!importOdt(pages, odt).isEmpty());
+        QCOMPARE(pages.size(), 3);
+        QCOMPARE(importedDirs(), before);
     }
 
     void rejected_data() {

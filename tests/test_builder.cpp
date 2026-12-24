@@ -1,7 +1,9 @@
 #include "builder.h"
+#include "buildlayout.h"
 
 #include <QImage>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
@@ -151,6 +153,109 @@ private slots:
         auto text = readPdf(path);
         QVERIFY(text.contains("Просмотр данных"));
         QVERIFY(!text.contains("728531"));
+    }
+
+    void listingNumbers_data()
+    {
+        QTest::addColumn<bool>("padded");
+        QTest::newRow("compact") << false;
+        QTest::newRow("legacy") << true;
+    }
+
+    void layoutSource()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile refman(dir.filePath("refman.tex"));
+        QVERIFY(refman.open(QFile::WriteOnly));
+        refman.write("%--- Begin generated contents ---\n\\input{sample_source}\n"
+                     "%--- End generated contents ---\n");
+        refman.close();
+        QFile listing(dir.filePath("sample_source.tex"));
+        QVERIFY(listing.open(QFile::WriteOnly));
+        listing.write(R"(\DoxyCodeLine{\Hypertarget{sample_source_l00001}00001\ 00003}
+\DoxyCodeLine{\Hypertarget{sample_source_l00002}\mbox{\hyperlink{foo}{00002}}\ 00005}
+\DoxyCodeLine{\Hypertarget{sample_source_l00010}\doxymbox{\hyperlink{bar}{00010}}\ 00007}
+)");
+        listing.close();
+        PdfOptions p;
+        p.author = "Орлов_20% {{title}}";
+        p.title = "Пример";
+        p.coverTex = BuildLayout::defaultCover(p);
+        p.customLayout = true;
+        p.leftMm = 30;
+        p.rightMm = 15;
+        p.linePercent = 150;
+        auto error = BuildLayout::prepare(QDir(dir.path()), p, QDir(fonts()), {}, true);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(refman.open(QFile::ReadOnly));
+        auto tex = QString::fromUtf8(refman.readAll());
+        QVERIFY(tex.contains(R"(Орлов\_20\% \{\{title\}\})"));
+        QVERIFY(tex.contains("left=30mm,right=15mm,top=20mm,bottom=20mm"));
+        QVERIFY(tex.contains(R"(\linespread{1.5})"));
+        QVERIFY(tex.contains(R"(\setlength{\parindent}{12.5mm})"));
+        QVERIFY(!tex.contains("{{title}}"));
+        QVERIFY(listing.open(QFile::ReadOnly));
+        const auto printed = listing.readAll();
+        QVERIFY(printed.contains(R"(\Hypertarget{sample_source_l00001}\hphantom{0000}1\ 00003)"));
+        QVERIFY(printed.contains(R"(\mbox{\hyperlink{foo}{\hphantom{0000}2}}\ 00005)"));
+        QVERIFY(printed.contains(R"(\doxymbox{\hyperlink{bar}{\hphantom{000}10}}\ 00007)"));
+    }
+
+    void listingNumbers()
+    {
+        if (!toolsInstalled())
+            QSKIP("Integration test requires Doxygen, XeLaTeX, MakeIndex and Poppler.");
+        QFETCH(bool, padded);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QFile source(dir.filePath("sample.hpp"));
+        QVERIFY(source.open(QFile::WriteOnly));
+        source.write("int alpha = 00007;\n");
+        for (int i = 2; i < 10; ++i)
+            source.write("// test\n");
+        source.write("int omega = 123;\n");
+        source.close();
+
+        Project project;
+        project.root = dir.path();
+        auto &pdf = project.pdf;
+        QCOMPARE(pdf.paddedNumbers, false);
+        pdf.paddedNumbers = padded;
+        pdf.index = pdf.toc = false;
+        pdf.customLayout = true;
+        pdf.leftMm = 30;
+        pdf.rightMm = 15;
+        pdf.linePercent = 150;
+        pdf.bodySize = 13;
+        pdf.title = "Пример № 10";
+        pdf.author = "Орлов & К";
+        pdf.preambleTex = R"(\newcommand{\seriesname}{Справочник})";
+        if (padded)
+            pdf.preambleTex.prepend(BuildLayout::defaultPreamble(pdf));
+        pdf.coverTex = R"(\begin{titlepage}
+\seriesname\par
+{{title}}\par
+{{#author}}Автор {{author}}\par{{/author}}
+{{#group}}Без группы{{/group}}
+\end{titlepage})";
+
+        std::atomic_bool stop{false};
+        const QString path = dir.filePath("listing.pdf");
+        auto result = buildPdf(project, path, fonts(), stop, {});
+        QVERIFY2(result.ok, qPrintable(result.message));
+        const auto text = readPdf(path);
+        QVERIFY(text.contains("Справочник"));
+        QVERIFY(text.contains("Орлов & К"));
+        QVERIFY(!text.contains("Без группы"));
+        auto listing = [&](int n, QString token) {
+            QString number = QString("%1").arg(n, padded ? 5 : 1, 10, QChar('0'));
+            return text.contains(QRegularExpression(
+                QString(R"((?m)^\h*%1\h+%2)").arg(number, token)));
+        };
+        QVERIFY2(listing(1, R"(int\h+alpha\h*=\h*00007)"), qPrintable(text));
+        QVERIFY2(listing(9, "//"), qPrintable(text));
+        QVERIFY2(listing(10, R"(int\h+omega)"), qPrintable(text));
     }
 
     void plainMarkdownOnly()

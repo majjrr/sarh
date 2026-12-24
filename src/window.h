@@ -11,6 +11,7 @@ class Window : public QMainWindow
     void showTour();
 
   protected:
+    bool eventFilter(QObject *,QEvent *) override;
     void closeEvent(QCloseEvent *) override;
     void dragEnterEvent(QDragEnterEvent *) override;
     void dropEvent(QDropEvent *) override;
@@ -29,7 +30,7 @@ class Window : public QMainWindow
     void dirty();
     bool settings(int tab);
     void preferences(int tab = 0);
-    bool review(bool beforeExport = false);
+    void review();
     void add();
     void remove();
     void rename();

@@ -23,7 +23,7 @@ class UiTest : public QObject
         QVERIFY(tmp.isValid());
         qputenv("XDG_CONFIG_HOME", tmp.path().toUtf8());
         qApp->setStyle("Fusion");
-        qApp->setApplicationVersion("2.0.0");
+        qApp->setApplicationVersion("3.0.0");
         qApp->setQuitOnLastWindowClosed(false);
         loadFonts();
     }
@@ -106,7 +106,7 @@ class UiTest : public QObject
             screenshot(d, "settings");
             auto *tabs = d->findChild<QTabWidget *>();
             QVERIFY(tabs);
-            QCOMPARE(tabs->count(), 4);
+            QCOMPARE(tabs->count(), 5);
             tabs->setCurrentIndex(2);
             QTest::qWait(70);
             screenshot(d, "pdf");
@@ -188,14 +188,140 @@ class UiTest : public QObject
     {
         Project p;
         p.pages = {{"Глава", "# Глава", "ok.md", {}}};
-        QVERIFY(reviewDialog(nullptr, p, true).proceed);
-        p.pages.first().markdown += "\n[x](missing.md)";
-        QTimer::singleShot(150, [] {
-            if (auto *w = qApp->activeModalWidget())
-                if (auto *b = w->findChild<QPushButton *>("proceed"))
-                    b->click();
+        for (const auto &bad : {false, true}) {
+            if (bad)
+                p.pages.first().markdown += "\n[x](missing.md)";
+            bool checked = false;
+            QTimer::singleShot(300, [&] {
+                auto *d = qobject_cast<QDialog *>(qApp->activeModalWidget());
+                if (!d)
+                    return;
+                const auto *list = d->findChild<QListWidget *>("findings");
+                checked = list && list->count() == int(bad);
+                for (auto *w : qApp->topLevelWidgets())
+                    if (qobject_cast<QProgressDialog *>(w) && w->isVisible())
+                        checked = false;
+                d->reject();
+            });
+            reviewDialog(nullptr, p);
+            QVERIFY(checked);
+        }
+    }
+
+    void writerPreferences()
+    {
+        Project p;
+        p.pdf.title = "Проверка настройки";
+        bool preset = false, custom = false;
+        QTimer poll;
+        connect(&poll, &QTimer::timeout, this, [&] {
+            auto *d = qobject_cast<QDialog *>(qApp->activeModalWidget());
+            if (!d)
+                return;
+            if (d->objectName() != "projectSettings") {
+                d->reject();
+                return;
+            }
+            if (!preset) {
+                screenshot(d, "writer");
+                preset = true;
+                d->findChild<QPushButton *>("coursePreset")->click();
+                return;
+            }
+            poll.stop();
+            QTimer::singleShot(90, d, [&] {
+                auto *templateDialog = qobject_cast<QDialog *>(qApp->activeModalWidget());
+                if (!templateDialog)
+                    return;
+                if (templateDialog->objectName() != "advancedTemplates") {
+                    templateDialog->reject();
+                    return;
+                }
+                auto *tabs = templateDialog->findChild<QTabWidget *>();
+                tabs->setCurrentIndex(0);
+                screenshot(templateDialog, "advanced");
+                static_cast<QPlainTextEdit *>(tabs->widget(0))
+                    ->setPlainText("# {{title}}\nАвтор | {{author}}");
+                custom = true;
+                templateDialog->findChild<QPushButton *>("applyTemplates")->click();
+            });
+            d->findChild<QPushButton *>("writerGear")->click();
+            d->findChild<QPushButton *>("applySettings")->click();
         });
-        QVERIFY(reviewDialog(nullptr, p, true).proceed);
+        poll.start(140);
+        QVERIFY(projectDialog(nullptr, p, 4));
+        QVERIFY(preset && custom);
+        QVERIFY(p.pdf.office && p.pdf.customLayout);
+        QCOMPARE(p.pdf.leftMm, 30);
+        QCOMPARE(p.pdf.rightMm, 15);
+        QCOMPARE(p.pdf.bodySize, 14);
+        QCOMPARE(p.pdf.linePercent, 150);
+        QCOMPARE(p.pdf.indentMm, 12.5);
+        QVERIFY(p.pdf.officeStyles.contains("{{author}}"));
+        QCOMPARE(p.pdf.title, "Проверка настройки");
+    }
+
+    void plainTextAndShortcuts()
+    {
+        QSettings settings(configPath(), QSettings::IniFormat);
+        settings.setValue("tour/completed", true);
+        Window w;
+        w.show();
+        auto *e = w.findChild<Editor *>();
+        const QString original = "# Раздел {#part}\n\nТекст.";
+        e->setPlainText(original);
+        QTimer::singleShot(80, &w, [&] {
+            auto *d = qobject_cast<QDialog *>(qApp->activeModalWidget());
+            if (!d)
+                return;
+            if (auto *edit = d->findChild<QTextEdit *>("formattedText")) {
+                edit->moveCursor(QTextCursor::End);
+                edit->insertPlainText(" Добавление.");
+                screenshot(d, "visual");
+                d->findChild<QPushButton *>("applyText")->click();
+            } else
+                d->reject();
+        });
+        w.findChild<QPushButton *>("writeText")->click();
+        QVERIFY(e->toPlainText().startsWith("# Раздел {#part}"));
+        QVERIFY(e->toPlainText().contains("Добавление."));
+        e->undo();
+        QCOMPARE(e->toPlainText(), original);
+        auto *list = w.findChild<QListWidget *>("pages");
+        list->entered(list->model()->index(1, 0));
+        auto *button = w.findChild<QPushButton *>("quickExclude");
+        QVERIFY(button && button->isVisible());
+        button->click();
+        QCOMPARE(list->currentRow(), 1);
+        QVERIFY(!list->currentItem()->data(Qt::UserRole).toBool());
+    }
+
+    void preferencesReset()
+    {
+        Project p;
+        Preferences ui;
+        ui.theme = 4;
+        ui.zoom = 150;
+        ui.save();
+        QSettings settings(configPath(), QSettings::IniFormat);
+        settings.setValue("pdf/title", "Тест");
+        bool reset = false;
+        QTimer::singleShot(80, [&] {
+            auto *d = qobject_cast<QDialog *>(qApp->activeModalWidget());
+            if (!d)
+                return;
+            QTimer::singleShot(60, [] {
+                if (auto *box = qobject_cast<QMessageBox *>(qApp->activeModalWidget()))
+                    box->button(QMessageBox::Yes)->click();
+            });
+            d->findChild<QPushButton *>("resetPreferences")->click();
+        });
+        QVERIFY(preferencesDialog(nullptr, p, ui, 0, &reset));
+        QVERIFY(reset);
+        QCOMPARE(ui.theme, 0);
+        QCOMPARE(ui.zoom, 100);
+        QCOMPARE(defaultPdf().title, PdfOptions{}.title);
+        QVERIFY(!settings.contains("tour/completed"));
     }
 
     void guideAndCredits()

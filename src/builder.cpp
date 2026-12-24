@@ -200,6 +200,9 @@ DOT_NUM_THREADS = 2
     option("EXTRACT_STATIC", p.extractPrivate);
     option("SOURCE_BROWSER", p.listings);
     option("VERBATIM_HEADERS", p.listings);
+    // Keep documentation comments in the listing so the visible line numbers
+    // follow the source, including multi-line comments.
+    option("STRIP_CODE_COMMENTS", !p.listings);
     return result;
 }
 
@@ -316,7 +319,9 @@ private:
         QString name = QString("sarhpic%1.png").arg(++imageNumber);
         if (!picture.save(stage.filePath(name)))
             throw Failure{"Не удалось сохранить копию изображения " + path};
-        int width = qMax(1, std::min({210 - 2 * project.pdf.margin - 4,
+        const auto &pdf = project.pdf;
+        const int margins = pdf.customLayout ? pdf.leftMm + pdf.rightMm : 2 * pdf.margin;
+        int width = qMax(1, std::min({210 - margins - 4,
                                   195 * picture.width() / picture.height(), qRound(picture.width() * 0.265)}));
         caption = caption.replace('"', '\'').simplified();
         QString text = caption.isEmpty() ? "" : " \"" + caption + "\"";
@@ -480,6 +485,8 @@ BuildResult buildPdf(const Project &project, const QString &outputPath, const QS
         log(15, "Doxygen. Обработка комментариев и страниц");
         run("doxygen", {"Doxyfile"}, stage, cancelled, log, 15);
         log(28, "Вёрстка титула и глав");
+        if (p.bodySize == 13)
+            log(28, "Для документации XeLaTeX кегль 13 пт заменён на 12 пт.");
         if (p.cover && !p.logo.isEmpty()) {
             if (!QFileInfo(p.logo).isFile())
                 throw Failure{"Не найден логотип «" + p.logo + "»."};

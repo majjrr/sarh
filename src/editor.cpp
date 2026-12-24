@@ -248,7 +248,9 @@ void Preview::render(const Page &page, const PdfOptions &pdf, int zoom, bool res
         } else {
             block.setTopMargin(level ? 14 : 4);
             block.setBottomMargin(level ? 8 : 4);
-            block.setLineHeight(123, QTextBlockFormat::ProportionalHeight);
+            block.setLineHeight(pdf.office || pdf.customLayout ? pdf.linePercent : 123, QTextBlockFormat::ProportionalHeight);
+            if ((pdf.office || pdf.customLayout) && !level && !b.textList())
+                block.setTextIndent(qMin(0.25, pdf.indentMm / qMax(1,210-pdf.leftMm-pdf.rightMm))*widthLimit);
         }
         c.setBlockFormat(block);
         if (level || code) {
