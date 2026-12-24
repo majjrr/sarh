@@ -87,6 +87,7 @@ static const QMap<QString, BoolField> flags = {{"cover", &PdfOptions::cover},
                                                {"extractPrivate", &PdfOptions::extractPrivate},
                                                {"office", &PdfOptions::office},
                                                {"customLayout", &PdfOptions::customLayout},
+                                               {"chapterBreaks", &PdfOptions::chapterBreaks},
                                                {"paddedNumbers", &PdfOptions::paddedNumbers},
                                                {"graphs", &PdfOptions::graphs}};
 QString relative(const QDir &dir, const QString &path)
@@ -110,10 +111,10 @@ QString readFile(const QString &path, QByteArray &data)
 } // namespace
 QJsonObject pdfJson(const PdfOptions &p)
 {
-    QJsonObject obj{{"year", p.year},         {"bodySize", p.bodySize}, {"codeSize", p.codeSize},
-                    {"margin", p.margin},     {"leftMm", p.leftMm},     {"rightMm", p.rightMm},
-                    {"topMm", p.topMm},       {"bottomMm", p.bottomMm}, {"linePercent", p.linePercent},
-                    {"indentMm", p.indentMm}, {"tocDepth", p.tocDepth}};
+    QJsonObject obj{{"year", p.year},         {"bodySize", p.bodySize},   {"codeSize", p.codeSize},
+                    {"margin", p.margin},     {"leftMm", p.leftMm},       {"rightMm", p.rightMm},
+                    {"topMm", p.topMm},       {"bottomMm", p.bottomMm},   {"linePercent", p.linePercent},
+                    {"indentMm", p.indentMm}, {"beforeToc", p.beforeToc}, {"tocDepth", p.tocDepth}};
     for (auto i = strings.begin(); i != strings.end(); ++i)
         obj[i.key()] = p.*i.value();
     for (auto i = flags.begin(); i != flags.end(); ++i)
@@ -138,6 +139,7 @@ PdfOptions readPdf(const QJsonObject &obj)
     p.topMm = qBound(5, obj["topMm"].toInt(p.topMm), 60);
     p.bottomMm = qBound(5, obj["bottomMm"].toInt(p.bottomMm), 60);
     p.linePercent = qBound(90, obj["linePercent"].toInt(p.linePercent), 250);
+    p.beforeToc = qBound(0, obj["beforeToc"].toInt(p.beforeToc), 20);
     p.indentMm = qBound(0., obj["indentMm"].toDouble(p.indentMm), 40.);
     p.tocDepth = qBound(0, obj["tocDepth"].toInt(p.tocDepth), 4);
     if (p.coverStyle != "project")

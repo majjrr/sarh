@@ -23,6 +23,8 @@ class StorageTest : public QObject
         p.pdf.office = p.pdf.paddedNumbers = p.pdf.customLayout = true;
         p.pdf.officeTemplate = tmp.filePath("Стиль.ott");
         p.pdf.linePercent = 150;
+        p.pdf.chapterBreaks = true;
+        p.pdf.beforeToc = 2;
         p.pdf.leftMm = 30;
         p.pdf.rightMm = 15;
         p.pdf.indentMm = 13.5;

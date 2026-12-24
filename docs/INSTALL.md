@@ -1,18 +1,18 @@
-# Установка SARH 3.0.0 в Linux
+# Установка SARH 3.0.1 в Linux
 
-В [выпуске v3.0.0](https://github.com/majjrr/sarh/releases/tag/v3.0.0) выберите **один файл**. Если команда `uname -m` выводит `x86_64`, подойдёт готовый пакет для вашей системы. На другой архитектуре используйте `.run` при наличии совместимых Qt и инструментов сборки.
+В [выпуске v3.0.1](https://github.com/majjrr/sarh/releases/tag/v3.0.1) выберите **один файл**. Если команда `uname -m` выводит `x86_64`, подойдёт готовый пакет для вашей системы. На другой архитектуре используйте `.run` при наличии совместимых Qt и инструментов сборки.
 
 | Система | Установщик | Куда установится SARH |
 | --- | --- | --- |
-| Ubuntu 24.04 или 26.04 | [sarh_3.0.0_amd64.deb](https://github.com/majjrr/sarh/releases/download/v3.0.0/sarh_3.0.0_amd64.deb) | `/usr/bin/sarh` |
-| Fedora 44 | [sarh-3.0.0-1.x86_64.rpm](https://github.com/majjrr/sarh/releases/download/v3.0.0/sarh-3.0.0-1.x86_64.rpm) | `/usr/bin/sarh` |
-| Ubuntu или Fedora, сборка из исходников | [sarh-3.0.0-linux.run](https://github.com/majjrr/sarh/releases/download/v3.0.0/sarh-3.0.0-linux.run) | `~/.local/bin/sarh` |
+| Ubuntu 24.04 или 26.04 | [sarh_3.0.1_amd64.deb](https://github.com/majjrr/sarh/releases/download/v3.0.1/sarh_3.0.1_amd64.deb) | `/usr/bin/sarh` |
+| Fedora 44 | [sarh-3.0.1-1.x86_64.rpm](https://github.com/majjrr/sarh/releases/download/v3.0.1/sarh-3.0.1-1.x86_64.rpm) | `/usr/bin/sarh` |
+| Ubuntu или Fedora, сборка из исходников | [sarh-3.0.1-linux.run](https://github.com/majjrr/sarh/releases/download/v3.0.1/sarh-3.0.1-linux.run) | `~/.local/bin/sarh` |
 
 Пакетный менеджер установит вместе с приложением LibreOffice Writer, Python 3, Doxygen и инструменты для PDF. При первой установке TeX Live может занять много места. Перед подтверждением проверьте объём загрузки и свободное место на диске.
 
 ## Установка готового пакета
 
-Откройте терминал в папке с установщиком. Если скачали файл `.sha256`, положите его рядом с установщиком и проверьте загрузку. Например, для Ubuntu выполните `sha256sum -c sarh_3.0.0_amd64.deb.sha256`. Если контрольная сумма не совпала, скачайте файл заново.
+Откройте терминал в папке с установщиком. Если скачали файл `.sha256`, положите его рядом с установщиком и проверьте загрузку. Например, для Ubuntu выполните `sha256sum -c sarh_3.0.1_amd64.deb.sha256`. Если контрольная сумма не совпала, скачайте файл заново.
 
 ![Команды установки пакета для каждой системы и проверка Doxygen, XeLaTeX и MakeIndex](install-terminal.gif)
 
@@ -22,13 +22,13 @@
 
 ```bash
 sudo apt update
-sudo apt install ./sarh_3.0.0_amd64.deb
+sudo apt install ./sarh_3.0.1_amd64.deb
 ```
 
 **Fedora 44**
 
 ```bash
-sudo dnf install ./sarh-3.0.0-1.x86_64.rpm
+sudo dnf install ./sarh-3.0.1-1.x86_64.rpm
 ```
 
 Префикс `./` указывает пакетному менеджеру на скачанный файл в текущей папке. Для обновления закройте SARH и установите новый пакет той же командой, подставив его имя.
@@ -66,20 +66,20 @@ sarh --writer --no-api --build "$HOME/SARH-report.pdf" /usr/share/sarh/examples/
 Файл `.run` содержит исходники, шрифты, справку и пример. Для сборки нужны компилятор C++17, CMake 3.20 или новее, Ninja и файлы разработки Qt 6.4 или новее. Посмотрите список пакетов для вашей системы.
 
 ```bash
-bash sarh-3.0.0-linux.run --deps
+bash sarh-3.0.1-linux.run --deps
 ```
 
 Команда выведет строку для APT или DNF. Если чего-то не хватает, выполните предложенную команду. **Сам установщик запускайте от своего пользователя**.
 
 ```bash
-bash sarh-3.0.0-linux.run
+bash sarh-3.0.1-linux.run
 "$HOME/.local/bin/sarh" --check
 "$HOME/.local/bin/sarh"
 ```
 
 Установщик проверяет контрольную сумму вложенного архива, собирает приложение во временной папке и удаляет временные файлы. При стандартном префиксе `~/.local` программа появится в меню приложений. Пример для консольной сборки находится в `~/.local/share/sarh/examples/calculator`.
 
-Свой каталог можно указать командой `bash sarh-3.0.0-linux.run --prefix "$HOME/Programs/SARH"`. Тогда запускайте `"$HOME/Programs/SARH/bin/sarh"`. Если вы распаковали архив репозитория, в папке с `CMakeLists.txt` выполните `bash packaging/install.sh --deps`, затем `bash packaging/install.sh`.
+Свой каталог можно указать командой `bash sarh-3.0.1-linux.run --prefix "$HOME/Programs/SARH"`. Тогда запускайте `"$HOME/Programs/SARH/bin/sarh"`. Если вы распаковали архив репозитория, в папке с `CMakeLists.txt` выполните `bash packaging/install.sh --deps`, затем `bash packaging/install.sh`.
 
 Если в системе осталась и пакетная, и локальная версия, команда `type -a sarh` покажет программы из `PATH` в порядке поиска. При сомнениях запускайте нужный файл по полному пути.
 

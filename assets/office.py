@@ -106,6 +106,8 @@ class Report:
         self.map = json.loads(p["officeStyles"].strip() or "{}")
         if not isinstance(self.map, dict) or not all(isinstance(s, str) for s in self.map.values()):
             raise ValueError("Нужен JSON-объект со строковыми именами стилей Writer.")
+        self.course = p["coverStyle"] == "project" and p["report"].upper() == "КУРСОВОЙ ПРОЕКТ"
+        self.masters = set()
         self.width = 210 - p["leftMm"] - p["rightMm"]
         self.images = []
         self.table_no = 0
@@ -184,8 +186,13 @@ class Report:
             heading = {**body, "fo:margin-top": "10mm" if level == 1 else "5mm",
                        "fo:margin-bottom": "8mm" if level == 1 else "2mm", "fo:text-align": "start",
                        "fo:keep-with-next": "always", "fo:line-height": "100%" if level == 1 else "150%"}
+            if self.course and level == 1:
+                heading.update({"fo:text-align": "center", "fo:text-indent": "0mm",
+                                "fo:margin-top": "0mm"})
+            size = p["bodySize"] if self.course else 20 - 2*level
             paragraph(f"h{level}", "Heading " + str(level + int(college)), heading,
-                      {"fo:font-size": f"{20 - 2*level}pt", "fo:font-weight": "bold"})
+                      {"fo:font-size": f"{size}pt", "fo:font-weight": "bold",
+                       "fo:text-transform": "uppercase" if self.course and level == 1 else "none"})
         self.style("folio", "paragraph", "SARH_base", center)
         self.style("printed", "text", text={"fo:color": "#000000", "style:text-underline-style": "none"})
         self.style("front", "paragraph", "SARH_cover", {"fo:margin-bottom": "3mm"})
@@ -231,7 +238,9 @@ class Report:
     def para(self, parent, key, value="", level=0, master=None):
         if master:
             name = master + "_" + key
-            self.style(name, "paragraph", "SARH_" + key, master=master)
+            if name not in self.masters:
+                self.style(name, "paragraph", "SARH_" + key, master=master)
+                self.masters.add(name)
             key = name
         attrs = {"text:style-name": "SARH_" + key}
         if level:
@@ -286,6 +295,8 @@ class Report:
                    "Выполнил студент | {{author}}\nКурс | {{course}}\nГруппа | {{group}}\n"
                    "Специальность | {{specialty}}\nВариант | {{variant}}\nДата | {{workDate}}\n"
                    "Проверил | {{reviewer}}\n\n\n\n{{city}} {{year}} г.")
+        if self.course:
+            default = default.replace("{{report}}\n\n\n", "{{report}}\nпо теме\n").replace("Проверил |", "Руководитель |")
         if self.logo or p["topMm"] + p["bottomMm"] > 55:
             default = default.replace("\n\n\n", "\n\n")
         custom = self.map.get("coverLines", "").strip()
@@ -334,10 +345,10 @@ class Report:
 
     def toc(self):
         headings = [(i, b) for i, b in enumerate(self.blocks)
-                    if 0 < b.get("level", 0) <= self.p["tocDepth"]]
+                    if 0 < b.get("level", 0) <= max(1, self.p["tocDepth"])]
         if not self.p["toc"] or not headings:
             return False
-        self.para(self.body, "toc", "Содержание", master="Report")
+        self.para(self.body, "toc", "СОДЕРЖАНИЕ" if self.course else "Содержание", master="Report")
         for i, item in headings:
             name = item.setdefault("bookmark", f"Section{i}")
             line = self.para(self.body, "contents", "    " * (item["level"] - 1))
@@ -367,12 +378,28 @@ class Report:
                     line = self.para(self.body, key, master="Cover" if i == 0 else None)
                     self.spans(line, spans)
                     topic = value.startswith("по теме")
+        # Introductory sections are printed ahead of the contents and have
+        # no entry in it. Count enabled sections, not rendered sheets.
+        lead = self.p["beforeToc"] if self.p["toc"] else 0
+        if lead:
+            starts = [i for i, block in enumerate(self.blocks) if "bookmark" in block]
+            split = starts[lead] if lead < len(starts) else len(self.blocks)
+            intro, self.blocks = self.blocks[:split], self.blocks[split:]
+            self.sections(intro, True)
         self.toc()
+        self.sections(self.blocks, self.p["chapterBreaks"])
+
+    def sections(self, blocks, separate):
         begin = True
         listing = None
         listing_start = False
         items = None
-        for b in self.blocks:
+        for b in blocks:
+            if separate and (b.get("bookmark","").startswith("SARH") or b.get("level") == 1):
+                begin = True
+                items = None
+                listing = None
+                listing_start = False
             key = "body"
             spans = b.get("spans", [])
             text = "".join(s.get("text", "") for s in spans)

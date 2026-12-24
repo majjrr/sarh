@@ -2,7 +2,7 @@
 
 **Отчёт для преподавателя и справочник к проекту C++.** SARH — настольное приложение на Qt 6 для Ubuntu и Fedora. Напишите текст в визуальном редакторе или Markdown, добавьте рисунки и выберите шаблон. Сборка и просмотр работают локально.
 
-[Скачать SARH 3.0.0](https://github.com/majjrr/sarh/releases/tag/v3.0.0) · [Руководство](docs/USER.md) · [Разработка](docs/DEVELOPER.md) · [Telegram автора](https://t.me/madgek)
+[Скачать SARH 3.0.1](https://github.com/majjrr/sarh/releases/tag/v3.0.1) · [Руководство](docs/USER.md) · [Разработка](docs/DEVELOPER.md) · [Telegram автора](https://t.me/madgek)
 
 ![Редактор SARH со списком глав, Markdown и предпросмотром](docs/editor.png)
 
@@ -12,13 +12,13 @@
 
 | Система | Установщик | Команда |
 | --- | --- | --- |
-| Ubuntu 24.04 или 26.04, x86-64 | [DEB](https://github.com/majjrr/sarh/releases/download/v3.0.0/sarh_3.0.0_amd64.deb) | `sudo apt install ./sarh_3.0.0_amd64.deb` |
-| Fedora 44, x86-64 | [RPM](https://github.com/majjrr/sarh/releases/download/v3.0.0/sarh-3.0.0-1.x86_64.rpm) | `sudo dnf install ./sarh-3.0.0-1.x86_64.rpm` |
-| Сборка в домашней папке | [RUN](https://github.com/majjrr/sarh/releases/download/v3.0.0/sarh-3.0.0-linux.run) | Сначала `bash sarh-3.0.0-linux.run --deps`, после установки зависимостей `bash sarh-3.0.0-linux.run` |
+| Ubuntu 24.04 или 26.04, x86-64 | [DEB](https://github.com/majjrr/sarh/releases/download/v3.0.1/sarh_3.0.1_amd64.deb) | `sudo apt install ./sarh_3.0.1_amd64.deb` |
+| Fedora 44, x86-64 | [RPM](https://github.com/majjrr/sarh/releases/download/v3.0.1/sarh-3.0.1-1.x86_64.rpm) | `sudo dnf install ./sarh-3.0.1-1.x86_64.rpm` |
+| Сборка в домашней папке | [RUN](https://github.com/majjrr/sarh/releases/download/v3.0.1/sarh-3.0.1-linux.run) | Сначала `bash sarh-3.0.1-linux.run --deps`, после установки зависимостей `bash sarh-3.0.1-linux.run` |
 
 При обновлении с 1.x или 2.x закройте SARH и установите новый пакет. Формат проектов `.sarh` и прежние номера тем сохранены. [Подробная установка, контрольные суммы и удаление](docs/INSTALL.md).
 
-[Открыть пример PDF](https://github.com/majjrr/sarh/releases/download/v3.0.0/SARH-example.pdf) · [Изменения в 3.0.0](docs/RELEASE-3.0.0.md)
+[Скачать пример ODT](https://github.com/majjrr/sarh/releases/download/v3.0.1/SARH-example.odt) · [Открыть пример PDF](https://github.com/majjrr/sarh/releases/download/v3.0.1/SARH-example.pdf) · [Изменения в 3.0.1](docs/RELEASE-3.0.1.md)
 
 После установки зависимостей можно работать без интернета. SARH вызывает LibreOffice Writer, Doxygen и XeLaTeX в фоновом режиме. В комплекте есть шрифты Adobe Source с кириллицей. Команда `sarh --check` и кнопка **Система** показывают, какие компоненты нужно установить.
 
@@ -49,6 +49,8 @@
 ## Что изменилось в версии 3.0
 
 **Шаблоны и поля.** Укажите четыре поля страницы, интервал и красную строку, настройте титул, импортируйте или сохраните профиль JSON. Шестерёнки в параметрах проекта открывают редактор стилей Writer и шаблонов XeLaTeX.
+
+**Курсовая.** Набор страниц включает задание, реферат, перечень сокращений, введение, семь основных разделов, заключение, источники и приложение. В меню **Проект → PDF** можно переместить содержание и настроить разрывы между главами.
 
 **Страницы.** Кнопка **Текст** открывает визуальный редактор. При наведении на главу можно переименовать её, исключить из PDF или удалить. Проверка ссылок, блоков кода и иллюстраций запускается вручную по **F7** в одном окне.
 

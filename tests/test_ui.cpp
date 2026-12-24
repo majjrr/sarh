@@ -1,4 +1,5 @@
 #include "window.h"
+#include "layouttools.h"
 #include "storage.h"
 #include "dialogs.h"
 #include "motion.h"
@@ -23,7 +24,7 @@ class UiTest : public QObject
         QVERIFY(tmp.isValid());
         qputenv("XDG_CONFIG_HOME", tmp.path().toUtf8());
         qApp->setStyle("Fusion");
-        qApp->setApplicationVersion("3.0.0");
+        qApp->setApplicationVersion("3.0.1");
         qApp->setQuitOnLastWindowClosed(false);
         loadFonts();
     }
@@ -206,6 +207,54 @@ class UiTest : public QObject
             reviewDialog(nullptr, p);
             QVERIFY(checked);
         }
+    }
+
+    void sharedStyle()
+    {
+        const auto path = tmp.filePath("college.json");
+        auto chooseFile = [&](const QString &file) {
+            QTimer::singleShot(100, this, [file] {
+                auto *dialog = qobject_cast<QDialog *>(qApp->activeModalWidget());
+                if (auto *picker = qobject_cast<QFileDialog *>(dialog)) {
+                    picker->setDirectory(QFileInfo(file).absolutePath());
+                    if (auto *name = picker->findChild<QLineEdit *>("fileNameEdit"))
+                        name->setText(QFileInfo(file).fileName());
+                    else
+                        picker->selectFile(file);
+                    if (picker->selectedFiles().value(0) != file)
+                        dialog->reject();
+                    else
+                        dialog->accept();
+                } else if (dialog) {
+                    dialog->reject();
+                }
+            });
+        };
+        PdfOptions p;
+        applyPreset(p, true);
+        p.author = "Private Author";
+        p.title = "Private Title";
+        p.officeTemplate = "/private/college.ott";
+        p.officeStyles = R"({"coverLines":"# {{title}}"})";
+        chooseFile(path);
+        exportStyle(nullptr, p);
+        QFile saved(path);
+        QVERIFY(saved.open(QFile::ReadOnly));
+        const auto bytes = saved.readAll();
+        QVERIFY(!bytes.contains("Private ") && !bytes.contains("/private"));
+        PdfOptions copy;
+        copy.title = "Local Title";
+        chooseFile(path);
+        QVERIFY(importStyle(nullptr, copy));
+        QCOMPARE(copy.title, "Local Title");
+        QCOMPARE(copy.officeStyles, p.officeStyles);
+        QCOMPARE(copy.beforeToc, 2);
+        QVERIFY(copy.chapterBreaks);
+        chooseFile(dataPath("examples/college.json"));
+        QVERIFY(importStyle(nullptr, copy));
+        QCOMPARE(copy.beforeToc, 0);
+        QVERIFY(!copy.chapterBreaks);
+        QCOMPARE(copy.linePercent, 125);
     }
 
     void writerPreferences()

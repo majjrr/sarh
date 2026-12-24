@@ -3,6 +3,8 @@
     "options": {
         "office": true,
         "customLayout": true,
+        "beforeToc": 0,
+        "chapterBreaks": false,
         "cover": true,
         "toc": true,
         "headers": true,

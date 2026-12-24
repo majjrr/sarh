@@ -22,6 +22,8 @@ struct PdfOptions {
     bool office = false, customLayout = false, paddedNumbers = false;
     QString discipline, workDate, variant, officeTemplate, officeStyles, coverTex, preambleTex;
     int leftMm = 20, rightMm = 20, topMm = 20, bottomMm = 20, linePercent = 110;
+    bool chapterBreaks = false;
+    int beforeToc = 0;
     double indentMm = 12.5;
     bool listings = true, extractAll = true, extractPrivate = true, graphs = false;
 };

@@ -570,6 +570,10 @@ bool projectDialog(QWidget *parent, Project &project, int initialTab)
                     "документации XeLaTeX кегль 13 пт округляется до 12 пт.");
         gear(print, "Преамбула XeLaTeX", "pdfGear", 3);
         box(print, "Содержание со ссылками", p.toc);
+        number(print, "Глав до содержания в Writer", p.beforeToc, 0, 20);
+        box(print, "Начинать главы Writer с новой страницы", p.chapterBreaks);
+        note(print, "В курсовой первые две включённые главы — задание и реферат. Укажите 0, чтобы содержание "
+                    "шло сразу после титула.");
         number(print, "Глубина содержания", p.tocDepth, 0, 4);
         box(print, "Колонтитулы", p.headers);
         box(print, "Предметный указатель", p.index);

@@ -1,4 +1,6 @@
 #include "office.h"
+#include "layouttools.h"
+#include "templates.h"
 
 #include <QFile>
 #include <QImage>
@@ -64,6 +66,34 @@ class TestOffice : public QObject
         QVERIFY(!QFile::exists(pdf));
         QVERIFY(original.open(QFile::ReadOnly));
         QCOMPARE(original.readAll(), "keep me");
+    }
+
+    void courseOrder()
+    {
+        for (auto tool : {"python3", "libreoffice", "pdftotext"})
+            if (QStandardPaths::findExecutable(tool).isEmpty())
+                QSKIP("Needs Python 3, LibreOffice Writer and Poppler");
+        QTemporaryDir tmp;
+        Project p;
+        p.pdf.title = "Проект";
+        applyPreset(p.pdf, true);
+        p.pages = templatePages(5);
+        // Keep only the first two numbered chapters in this small fixture.
+        p.pages = p.pages.mid(0, 6);
+        std::atomic_bool stop{false};
+        const auto pdf = tmp.filePath("course.pdf");
+        auto result = buildOffice(p, pdf, stop, {});
+        QVERIFY2(result.ok, qPrintable(result.message));
+        auto text = run("pdftotext", {"-layout", pdf, "-"}).split('\f');
+        QVERIFY(text.size() >= 8);
+        QVERIFY(text[0].contains("ПРОЕКТ"));
+        QVERIFY(text[1].contains("ЗАДАНИЕ"));
+        QVERIFY(text[2].contains("РЕФЕРАТ"));
+        QVERIFY(text[3].contains("СОДЕРЖАНИЕ") && !text[3].contains("РЕФЕРАТ"));
+        QVERIFY(text[4].contains("СОКРАЩЕНИЙ"));
+        QVERIFY(text[5].contains("ВВЕДЕНИЕ"));
+        QVERIFY(text[6].contains("МОДЕЛЬ") && text[6].contains("1.1"));
+        QVERIFY(text[7].contains("ТЕХНОЛОГИИ"));
     }
 
     void report()

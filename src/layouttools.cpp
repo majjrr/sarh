@@ -9,6 +9,8 @@ void applyPreset(PdfOptions &p, bool course)
     p.coverStyle = course ? "project" : "lab";
     p.report = course ? "КУРСОВОЙ ПРОЕКТ" : PdfOptions().report;
     p.toc = course;
+    p.beforeToc = course ? 2 : 0;
+    p.chapterBreaks = course;
     p.leftMm = course ? 30 : 20;
     p.rightMm = course ? 15 : 20;
     p.topMm = p.bottomMm = 20;
